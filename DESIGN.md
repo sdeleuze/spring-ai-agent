@@ -67,7 +67,7 @@ String answer = agent.result("Weather in Paris?").output();
 - **`ChatClientAgent`** sends the whole conversation followed by its input through the client, appends the input to the conversation once the first model round completes, then each tool round and the reply.
   Its instructions are the `defaultSystem` of the client, and no memory advisor should be configured, since the conversation already carries the history.
   The model calls and tool callbacks of the client go through the interceptors of the run and publish their events.
-  `promptInput()` makes it take a `Prompt`.
+  `inputType(type[, inputMapper])` makes it take any input type, sent as the text of the user message, and `promptInput()` makes it take a `Prompt`.
 
 ### Run result
 
