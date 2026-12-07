@@ -281,6 +281,7 @@ Agent<String, String> agent = GraphAgent.builder(graph).build();
 ```
 
 Conversely, `AgentTools.asToolCallback(agent)` lets a plain `ChatClient` run any `Agent<I, O>` as a tool, in a run of its own.
+Since models only accept tools taking a JSON object, an input type that does not map to one, like `String`, is the `input` property of the tool arguments.
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
