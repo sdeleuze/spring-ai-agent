@@ -23,6 +23,7 @@ import java.util.Objects;
 import java.util.function.UnaryOperator;
 
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JavaType;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -76,6 +77,8 @@ public class SerializableStorage {
 	 * Set a value in the storage, replacing any previous value.
 	 */
 	public synchronized <V> void set(Key<V> key, V value) {
+		// Keys are equal by name, and put() would keep the type of the previous one
+		this.liveMap.remove(key);
 		this.liveMap.put(key, value);
 		this.unresolvedMap.remove(key.name());
 	}
@@ -140,10 +143,39 @@ public class SerializableStorage {
 	public synchronized Map<String, JsonNode> toSerializedForm() {
 		Map<String, JsonNode> serializedForm = new HashMap<>();
 		for (Map.Entry<Key<?>, Object> entry : this.liveMap.entrySet()) {
-			serializedForm.put(entry.getKey().name(), this.jsonMapper.valueToTree(entry.getValue()));
+			Key<?> key = entry.getKey();
+			serializedForm.put(key.name(), toSerializedForm(entry.getValue(), key.type));
 		}
 		serializedForm.putAll(this.unresolvedMap);
 		return serializedForm;
+	}
+
+	/**
+	 * Return the JSON representation of a value.
+	 * <p>
+	 * The declared type lets the elements of a generic value, like a
+	 * {@code List<Message>}, keep their polymorphic type ids, which type erasure would
+	 * otherwise drop. Except for containers, it is specialized with the runtime type of
+	 * the value, to keep the properties of subclasses.
+	 * @param value the value to serialize
+	 * @param declaredType the type the value is deserialized with
+	 */
+	private JsonNode toSerializedForm(Object value, ParameterizedTypeReference<?> declaredType) {
+		JavaType type = this.jsonMapper.constructType(declaredType.getType());
+		if (!type.getRawClass().isInstance(value)) {
+			// Like an Integer declared as an int
+			return this.jsonMapper.valueToTree(value);
+		}
+		// Only the elements of a container are serialized, and its runtime class may not
+		// expose their type, like the one of the values of a HashMap
+		if (!type.isContainerType()) {
+			// Relaxed, like Jackson does for the properties of a bean, since the runtime
+			// type can bind a narrower type than the declared one
+			type = this.jsonMapper.getTypeFactory().constructSpecializedType(type, value.getClass(), true);
+		}
+		// Not writerFor(type), which forces static typing: elements without type id would
+		// be serialized with their declared type, dropping the properties of subclasses
+		return this.jsonMapper.writer().forType(type).valueToTree(value);
 	}
 
 	/**
@@ -178,8 +210,8 @@ public class SerializableStorage {
 	/**
 	 * A named key used to store and retrieve values from storage.
 	 * <p>
-	 * Equality is based on name alone, the captured type being used to deserialize a
-	 * restored value.
+	 * Equality is based on name alone, the captured type being used to serialize a value
+	 * and to deserialize a restored one.
 	 *
 	 * @param <T> the type of the value associated with this key
 	 */

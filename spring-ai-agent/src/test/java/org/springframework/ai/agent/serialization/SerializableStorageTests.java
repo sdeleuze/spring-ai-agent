@@ -17,6 +17,8 @@
 package org.springframework.ai.agent.serialization;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -29,9 +31,13 @@ import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.serialization.SerializableStorage.Key;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.core.ParameterizedTypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,7 +58,7 @@ class SerializableStorageTests {
 	private static final Key<List<Person>> PEOPLE = Key.of("people", new ParameterizedTypeReference<>() {
 	});
 
-	private final JsonMapper jsonMapper = JsonMapper.builder().build();
+	private final JsonMapper jsonMapper = JsonMapper.builder().addModule(new MessageModule()).build();
 
 	private final SerializableStorage storage = new SerializableStorage(this.jsonMapper);
 
@@ -194,6 +200,66 @@ class SerializableStorageTests {
 		// Generic type must be resurrected thanks to the ParameterizedTypeReference
 		List<Person> people = restored.get(PEOPLE);
 		assertThat(people).containsExactly(new Person("Bob", 1), new Person("Eve", 2));
+	}
+
+	@Test
+	void roundTripRestoresPolymorphicElementsOfGenericValues() {
+		Key<List<Message>> list = Key.of("list", new ParameterizedTypeReference<>() {
+		});
+		Key<Collection<Message>> mapValues = Key.of("mapValues", new ParameterizedTypeReference<>() {
+		});
+		this.storage.set(list, List.of(new UserMessage("Weather in Paris?"), new AssistantMessage("Sunny")));
+		// The class of the values of a HashMap has no type parameter
+		this.storage.set(mapValues, new HashMap<String, Message>(Map.of("a", new AssistantMessage("Sunny"))).values());
+
+		SerializableStorage restored = roundTrip();
+
+		assertThat(restored.get(list)).containsExactly(new UserMessage("Weather in Paris?"),
+				new AssistantMessage("Sunny"));
+		assertThat(restored.get(mapValues)).containsExactly(new AssistantMessage("Sunny"));
+	}
+
+	@Test
+	void roundTripRestoresElementsWithoutTypeId() {
+		Key<List<Shape>> shapes = Key.of("shapes", new ParameterizedTypeReference<>() {
+		});
+		Key<Shape[]> array = Key.of("array", Shape[].class);
+		this.storage.set(shapes, List.of(new Circle(3)));
+		this.storage.set(array, new Shape[] { new Circle(4) });
+
+		SerializableStorage restored = roundTrip();
+
+		assertThat(restored.get(shapes)).containsExactly(new Circle(3));
+		assertThat(restored.get(array)).containsExactly(new Circle(4));
+	}
+
+	@Test
+	void roundTripUsesTheTypeOfTheLastKeySet() {
+		Key<List<Message>> messages = Key.of("output", new ParameterizedTypeReference<>() {
+		});
+		this.storage.set(Key.of("output", new ParameterizedTypeReference<List<String>>() {
+		}), List.of("Weather in Paris?"));
+		this.storage.set(messages, List.of(new AssistantMessage("Sunny")));
+
+		assertThat(roundTrip().get(messages)).containsExactly(new AssistantMessage("Sunny"));
+	}
+
+	@Test
+	void roundTripRestoresValuesOfPrimitiveKeys() {
+		Key<Integer> count = Key.of("count", int.class);
+		this.storage.set(count, 42);
+
+		assertThat(roundTrip().get(count)).isEqualTo(42);
+	}
+
+	@Test
+	void serializedFormKeepsThePropertiesOfSubclasses() {
+		this.storage.set(Key.of("base", new ParameterizedTypeReference<Base<? extends Number>>() {
+		}), new Extended<>(36, "Ada"));
+
+		JsonNode serialized = this.storage.toSerializedForm().get("base");
+		assertThat(serialized.get("value").asInt()).isEqualTo(36);
+		assertThat(serialized.get("extra").asString()).isEqualTo("Ada");
 	}
 
 	@Test
@@ -415,6 +481,12 @@ class SerializableStorageTests {
 		}
 	}
 
+	private SerializableStorage roundTrip() {
+		SerializableStorage restored = new SerializableStorage(this.jsonMapper);
+		restored.restoreFrom(this.storage.toSerializedForm());
+		return restored;
+	}
+
 	@FunctionalInterface
 	private interface ThreadBody {
 
@@ -423,6 +495,43 @@ class SerializableStorageTests {
 	}
 
 	record Person(String name, int age) {
+	}
+
+	@JsonDeserialize(as = Circle.class)
+	interface Shape {
+
+	}
+
+	record Circle(int radius) implements Shape {
+	}
+
+	static class Base<T> {
+
+		private final T value;
+
+		Base(T value) {
+			this.value = value;
+		}
+
+		public T getValue() {
+			return this.value;
+		}
+
+	}
+
+	static class Extended<E> extends Base<Integer> {
+
+		private final E extra;
+
+		Extended(Integer value, E extra) {
+			super(value);
+			this.extra = extra;
+		}
+
+		public E getExtra() {
+			return this.extra;
+		}
+
 	}
 
 }

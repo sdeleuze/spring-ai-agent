@@ -162,6 +162,42 @@ class CheckpointFeatureTests {
 		assertThat(restoredStorage.get()).contains(new Person("John", "Doe"));
 	}
 
+	@Test
+	void resumesAfterAParallelNodeOfModelCalls() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Sunny").reply("Sunny");
+		// Completes first, with another output type
+		Node<String, String> question = AgentNodes.builder("question")
+			.inputType(String.class)
+			.outputType(String.class)
+			.action((city, ctx) -> "Weather in " + city + "?")
+			.build();
+		Node<String, List<AssistantMessage>> drafts = AgentNodes.parallel("drafts",
+				List.of(AgentNodes.callModel("first"), AgentNodes.callModel("second")), SelectionPolicy.all());
+		AtomicBoolean fail = new AtomicBoolean(true);
+		Node<List<AssistantMessage>, Integer> count = AgentNodes.builder("count")
+			.inputType(new ParameterizedTypeReference<List<AssistantMessage>>() {
+			})
+			.outputType(Integer.class)
+			.action((messages, ctx) -> {
+				if (fail.getAndSet(false)) {
+					throw new IllegalStateException("simulated failure");
+				}
+				return messages.size();
+			})
+			.build();
+		Agent<String, Integer> agent = ModelGraphAgent
+			.builder(Graph.sequence(question).then(drafts).then(count).build(), chatModel)
+			.enable(new CheckpointFeature())
+			.build();
+
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("Paris").output())
+			.withMessageContaining("simulated failure")
+			.actual();
+
+		assertThat(agent.result("Paris", e.getRunId()).output()).isEqualTo(2);
+		assertThat(chatModel.getPrompts()).hasSize(2);
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = { "memory", "file" })
 	void usageOfAResumedRunIsRestored(String kind, @TempDir File dir) {
