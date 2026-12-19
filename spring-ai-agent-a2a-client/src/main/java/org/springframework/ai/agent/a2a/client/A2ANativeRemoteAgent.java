@@ -472,7 +472,8 @@ public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Arti
 		public void cancelTask() {
 			String taskId = this.taskId;
 			if (taskId != null) {
-				A2ANativeRemoteAgent.this.nonStreamingClient.cancelTask(CancelTaskParams.builder().id(taskId).build());
+				A2ANativeRemoteAgent.this.nonStreamingClient.cancelTask(CancelTaskParams.builder().id(taskId).build(),
+						A2ANativeRemoteAgent.this.callContextFactory.apply(this.context));
 			}
 		}
 
