@@ -25,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 
 import org.springframework.ai.agent.model.ModelAccessor;
 import org.springframework.ai.agent.model.ModelCallInterceptor;
+import org.springframework.ai.agent.model.ModelEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallCompletedEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallFailedEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallStartedEvent;
@@ -244,20 +245,38 @@ public final class ModelExecutionContext extends ExecutionContext {
 	/**
 	 * Call the model with a snapshot of the conversation, followed by {@code message} if
 	 * any, outside of the conversation lock, then append {@code message} and the reply to
-	 * the conversation as a single update. With model streaming, the model call streams
-	 * the response and publishes its frames, while the advisors of the call see the
-	 * aggregated response.
+	 * the conversation as a single update.
 	 * @param format format instructions appended to the instructions sent, if any
 	 */
-	// TODO: refactor, as this method mixes too many concerns: prompt building, model call
-	// interception, streaming aggregation, event publication and conversation update
 	private AssistantMessage doCall(@Nullable Message message, @Nullable String format) {
-		String path = getPath();
 		List<Message> messages = new ArrayList<>(getConversation().getMessages());
 		if (message != null) {
 			messages.add(message);
 		}
-		Prompt prompt = toPrompt(messages, createChatOptions(), format);
+		ChatResponse response = callModel(toSentMessages(messages, format), createChatOptions());
+		Assert.state(response.getResult() != null, "expected a non null result");
+		AssistantMessage reply = response.getResult().getOutput();
+		getConversation().appendMessages(this, (message != null) ? List.of(message, reply) : List.of(reply));
+		return reply;
+	}
+
+	/**
+	 * Call the model with the given messages and options, sent as is, without the
+	 * instructions, options and tools of this context, through the
+	 * {@link ModelCallInterceptor model interceptors} of the run, publishing the
+	 * {@link ModelEvent model events} of the call and adding its usage to this context.
+	 * The conversation is left unchanged.
+	 * <p>
+	 * With {@link #isModelStreaming() model streaming}, the model call streams the
+	 * response and publishes its frames, while the interceptors see the aggregated
+	 * response.
+	 * @param messages all the messages sent, including the system message and the
+	 * history, if any
+	 * @param options the options sent, including the tools, or {@code null} to send none
+	 */
+	public ChatResponse callModel(List<Message> messages, @Nullable ChatOptions options) {
+		Prompt prompt = new Prompt(messages, options);
+		String path = getPath();
 		getPipeline().publish(new ModelCallStartedEvent(path, prompt));
 		ChatResponse response;
 		AtomicBoolean modelResponded = new AtomicBoolean();
@@ -270,7 +289,7 @@ public final class ModelExecutionContext extends ExecutionContext {
 				modelResponded.set(true);
 				return modelResponse;
 			}).proceed(prompt, this);
-			Assert.state(response != null && response.getResult() != null, "expected a non null result");
+			Assert.state(response != null, "The model call returned no ChatResponse");
 		}
 		catch (RuntimeException ex) {
 			getPipeline().publish(new ModelCallFailedEvent(path, prompt, ex));
@@ -287,9 +306,7 @@ public final class ModelExecutionContext extends ExecutionContext {
 			}
 		}
 		getPipeline().publish(new ModelCallCompletedEvent(path, prompt, response));
-		AssistantMessage reply = response.getResult().getOutput();
-		getConversation().appendMessages(this, (message != null) ? List.of(message, reply) : List.of(reply));
-		return reply;
+		return response;
 	}
 
 	private ChatOptions createChatOptions() {
@@ -310,10 +327,10 @@ public final class ModelExecutionContext extends ExecutionContext {
 	}
 
 	/**
-	 * The prompt sent to the model: the instructions, followed by the format
+	 * The messages sent to the model: the instructions, followed by the format
 	 * instructions, if any, then the given messages.
 	 */
-	private Prompt toPrompt(List<Message> messages, ChatOptions chatOptions, @Nullable String format) {
+	private List<Message> toSentMessages(List<Message> messages, @Nullable String format) {
 		List<Message> sent = new ArrayList<>(messages.size() + 1);
 		String system = (this.instructions != null && format != null ? this.instructions + "\n\n" + format
 				: (this.instructions != null ? this.instructions : format));
@@ -321,7 +338,7 @@ public final class ModelExecutionContext extends ExecutionContext {
 			sent.add(new SystemMessage(system));
 		}
 		sent.addAll(messages);
-		return Prompt.builder().messages(sent).chatOptions(chatOptions).build();
+		return sent;
 	}
 
 	/**

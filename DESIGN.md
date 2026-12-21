@@ -102,6 +102,7 @@ An `AgentLifecycleEvent` carries the path of the context of its agent, so its pa
 - `executeToolCalls(..)` returns the message of a `ToolExecutionException` caused by a `RuntimeException`, thrown by a failing `@Tool` method or function, as the result of the call, like a `ChatClient` does by default, so the model can recover.
   Other exceptions, like a tool name unknown to the agent, fail the call.
 - The model is called through a `ModelAccessor`: `SimpleModelAccessor` wraps a `ChatModel`, and a custom one can switch models per call.
+- `callModel(List<Message>, ChatOptions)` calls the model with messages and optional options built by the caller, through the interceptors of the run, publishing its events and adding its usage, without the instructions, options and tools of the context, and leaves the conversation unchanged.
 
 ## Graphs
 
