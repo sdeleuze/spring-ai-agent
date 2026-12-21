@@ -33,6 +33,8 @@ import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.ModelExecutionContext;
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunIdentification;
+import org.springframework.ai.agent.TurnHook;
+import org.springframework.ai.agent.TurnProgressedEvent;
 import org.springframework.ai.agent.conversation.Conversation;
 import org.springframework.ai.agent.tools.ToolsContext;
 import org.springframework.ai.chat.client.ChatClient;

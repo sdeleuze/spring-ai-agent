@@ -25,6 +25,8 @@ import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.RunException;
+import org.springframework.ai.agent.TurnHook;
+import org.springframework.ai.agent.TurnProgressedEvent;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
