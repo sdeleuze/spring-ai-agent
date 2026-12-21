@@ -31,6 +31,7 @@ import org.springframework.ai.agent.model.ModelEvent.ModelCallFailedEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallStartedEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelFrameEvent;
 import org.springframework.ai.agent.model.StructuredResponse;
+import org.springframework.ai.agent.serialization.SerializableStorage;
 import org.springframework.ai.agent.tools.ToolsContext;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
@@ -57,10 +58,18 @@ import org.springframework.util.Assert;
  * sent as a system message on each model call and are not stored in the conversation.
  *
  * <p>
+ * The conversation only holds complete tool rounds: a reply of the model requesting tool
+ * calls is kept {@link #getPendingToolCallRequest() pending} in the {@link #getStorage()
+ * storage} of the context owning the conversation, shared with its subgraphs, so
+ * checkpoints hold it, until it is appended with the results of its tool calls, as a
+ * single update.
+ *
+ * <p>
  * An agent building its prompts itself, like a
  * {@link org.springframework.ai.agent.chatclient.ChatClientAgent} with the advisors of
  * its client, calls the model with {@link #callModel(List, ChatOptions)}, and appends the
- * messages to the conversation itself.
+ * messages with {@link #appendModelReply(List, AssistantMessage)} and
+ * {@link #appendToolRound(ToolResponseMessage)}.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -71,6 +80,17 @@ import org.springframework.util.Assert;
  * @see org.springframework.ai.agent.model.ModelEvent
  */
 public final class ModelExecutionContext extends ExecutionContext {
+
+	/**
+	 * The reply of the model requesting the tool calls of the round in progress.
+	 */
+	private static final SerializableStorage.Key<AssistantMessage> PENDING_TOOL_CALL_REQUEST = SerializableStorage.Key
+		.of(ModelExecutionContext.class.getName() + ".pendingToolCallRequest", AssistantMessage.class);
+
+	/**
+	 * The result of a tool call whose result was never sent.
+	 */
+	private static final String NO_TOOL_RESULT = "No result was recorded for this tool call.";
 
 	private final ModelAccessor modelAccessor;
 
@@ -214,7 +234,9 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * Variant of {@link #call()} that includes the given message in the request.
 	 * <p>
 	 * Append the message and reply to the conversation together after a successful model
-	 * response.
+	 * response. The results of tool calls are appended before the call, with the
+	 * {@link #getPendingToolCallRequest() pending tool call request}, unless
+	 * {@link #executeToolCalls(List)} already did.
 	 */
 	public AssistantMessage call(Message message) {
 		return doCall(message, null);
@@ -251,10 +273,20 @@ public final class ModelExecutionContext extends ExecutionContext {
 	/**
 	 * Call the model with a snapshot of the conversation, followed by {@code message} if
 	 * any, outside of the conversation lock, then append {@code message} and the reply to
-	 * the conversation as a single update.
+	 * the conversation as a single update, see
+	 * {@link #appendModelReply(List, AssistantMessage)}.
+	 * @param message the message to send, the results of tool calls completing the round
+	 * of the pending tool call request first, even if equal to the ones of the previous
+	 * round
 	 * @param format format instructions appended to the instructions sent, if any
 	 */
 	private AssistantMessage doCall(@Nullable Message message, @Nullable String format) {
+		if (message instanceof ToolResponseMessage results && (appendToolRound(results) || isLastMessage(results))) {
+			// Sent with its round, already in the conversation
+			message = null;
+		}
+		// A request whose results are not sent is completed without them
+		appendPendingToolCallRequest();
 		List<Message> messages = new ArrayList<>(getConversation().getMessages());
 		if (message != null) {
 			messages.add(message);
@@ -262,7 +294,7 @@ public final class ModelExecutionContext extends ExecutionContext {
 		ChatResponse response = callModel(toSentMessages(messages, format), createChatOptions());
 		Assert.state(response.getResult() != null, "expected a non null result");
 		AssistantMessage reply = response.getResult().getOutput();
-		getConversation().appendMessages(this, (message != null) ? List.of(message, reply) : List.of(reply));
+		appendModelReply((message != null) ? List.of(message) : List.of(), reply);
 		return reply;
 	}
 
@@ -271,7 +303,8 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * instructions, options and tools of this context, through the
 	 * {@link ModelCallInterceptor model interceptors} of the run, publishing the
 	 * {@link ModelEvent model events} of the call and adding its usage to this context.
-	 * The conversation is left unchanged.
+	 * The conversation is left unchanged, see
+	 * {@link #appendModelReply(List, AssistantMessage)}.
 	 * <p>
 	 * With {@link #isModelStreaming() model streaming}, the model call streams the
 	 * response and publishes its frames, while the interceptors see the aggregated
@@ -315,6 +348,103 @@ public final class ModelExecutionContext extends ExecutionContext {
 		return response;
 	}
 
+	/**
+	 * Append the messages of a successful model call to the conversation, as a single
+	 * update: the given sent messages, followed by the reply, unless it requests tool
+	 * calls, in which case it becomes the {@link #getPendingToolCallRequest() pending
+	 * tool call request} of this context. A request still pending is
+	 * {@link #appendPendingToolCallRequest() appended} first.
+	 * @param sentMessages the messages sent to the model that are not in the conversation
+	 * yet, like the input of a turn
+	 * @param reply the reply of the model
+	 */
+	public void appendModelReply(List<? extends Message> sentMessages, AssistantMessage reply) {
+		appendPendingToolCallRequest();
+		if (reply.hasToolCalls()) {
+			if (!sentMessages.isEmpty()) {
+				getConversation().appendMessages(this, sentMessages);
+			}
+			pendingToolCallRequestStorage().set(PENDING_TOOL_CALL_REQUEST, reply);
+		}
+		else {
+			List<Message> exchange = new ArrayList<>(sentMessages);
+			exchange.add(reply);
+			getConversation().appendMessages(this, exchange);
+		}
+	}
+
+	/**
+	 * Return the reply of the model requesting the tool calls of the round in progress,
+	 * if any, not appended to the conversation until the round completes. A subgraph sees
+	 * the request pending on the context owning the conversation it shares.
+	 * @see #appendModelReply(List, AssistantMessage)
+	 */
+	public @Nullable AssistantMessage getPendingToolCallRequest() {
+		return pendingToolCallRequestStorage().getOrNull(PENDING_TOOL_CALL_REQUEST);
+	}
+
+	/**
+	 * Complete the round of the {@link #getPendingToolCallRequest() pending tool call
+	 * request}, if any, appending it to the conversation followed by the given results of
+	 * its tool calls, as a single update.
+	 * @param results the results of the tool calls of the pending request
+	 * @return whether a tool call request was pending
+	 */
+	public boolean appendToolRound(ToolResponseMessage results) {
+		AssistantMessage request = pendingToolCallRequestStorage().remove(PENDING_TOOL_CALL_REQUEST);
+		if (request == null) {
+			return false;
+		}
+		getConversation().appendMessages(this, List.of(request, results));
+		return true;
+	}
+
+	/**
+	 * Append the {@link #getPendingToolCallRequest() pending tool call request}, if any,
+	 * for a round that is not completed, for example when its tool calls are returned to
+	 * the caller instead of being executed. Each of its tool calls gets a result telling
+	 * that none was recorded, appended with the request as a single update, so that the
+	 * conversation holds no tool call without result.
+	 * @return whether a tool call request was pending
+	 */
+	public boolean appendPendingToolCallRequest() {
+		AssistantMessage request = pendingToolCallRequestStorage().remove(PENDING_TOOL_CALL_REQUEST);
+		if (request == null) {
+			return false;
+		}
+		List<ToolResponse> responses = request.getToolCalls()
+			.stream()
+			.map(toolCall -> new ToolResponse(toolCall.id(), toolCall.name(), NO_TOOL_RESULT))
+			.toList();
+		ToolResponseMessage results = ToolResponseMessage.builder().responses(responses).build();
+		getConversation().appendMessages(this, List.of(request, results));
+		return true;
+	}
+
+	/**
+	 * Append the {@link #getPendingToolCallRequest() tool call request} still pending at
+	 * the end of the turn, if any, its tool calls being returned by the agent instead of
+	 * being executed, see {@link #appendPendingToolCallRequest()}.
+	 */
+	@Override
+	protected void completeTurn() {
+		appendPendingToolCallRequest();
+	}
+
+	/**
+	 * The storage of the context owning the conversation: this context, or the one whose
+	 * conversation a subgraph shares, so that the graph it returns to completes the round
+	 * of a request it left pending.
+	 */
+	private SerializableStorage pendingToolCallRequestStorage() {
+		return getConversation().getContext().getStorage();
+	}
+
+	private boolean isLastMessage(Message message) {
+		List<Message> messages = getConversation().getMessages();
+		return (!messages.isEmpty() && message.equals(messages.get(messages.size() - 1)));
+	}
+
 	private ChatOptions createChatOptions() {
 		ChatOptions defaultOptions = this.modelAccessor.getDefaultOptions();
 		List<ToolCallback> toolCallbacks = this.toolsContext.getToolCallbacks();
@@ -349,9 +479,11 @@ public final class ModelExecutionContext extends ExecutionContext {
 
 	/**
 	 * Execute the tool calls requested by the model and return their results, as returned
-	 * by the tools, which typically serialize them as JSON already. The result is not
-	 * appended to the conversation, use {@link #call(Message)} to send it. Tools can get
-	 * the attributes of this context by implementing
+	 * by the tools, which typically serialize them as JSON already. If they are the tool
+	 * calls of the {@link #getPendingToolCallRequest() pending tool call request}, the
+	 * request and the result are appended to the conversation as a complete round, see
+	 * {@link #appendToolRound(ToolResponseMessage)}. Use {@link #call(Message)} to send
+	 * the result. Tools can get the attributes of this context by implementing
 	 * {@link org.springframework.ai.agent.tools.AttributeAwareToolCallback}.
 	 */
 	public ToolResponseMessage executeToolCalls(List<ToolCall> toolCalls) {
@@ -359,7 +491,12 @@ public final class ModelExecutionContext extends ExecutionContext {
 			.map(toolCall -> this.toolsContext.executeToolCall(toolCall, this))
 			.map(tr -> new ToolResponse(tr.id(), tr.name(), tr.result()))
 			.toList();
-		return ToolResponseMessage.builder().responses(responses).build();
+		ToolResponseMessage results = ToolResponseMessage.builder().responses(responses).build();
+		AssistantMessage request = getPendingToolCallRequest();
+		if (request != null && request.getToolCalls().equals(toolCalls)) {
+			appendToolRound(results);
+		}
+		return results;
 	}
 
 	/**

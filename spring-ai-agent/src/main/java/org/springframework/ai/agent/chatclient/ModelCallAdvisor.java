@@ -25,7 +25,10 @@ import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.ChatModelCallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.core.Ordered;
 
@@ -34,8 +37,14 @@ import org.springframework.core.Ordered;
  * place of the {@link ChatModelCallAdvisor} of the client: it calls the model with
  * {@link ModelExecutionContext#callModel(List, ChatOptions)}, so through the
  * {@link ModelCallInterceptor model interceptors} of the run and publishing its model
- * events. The input messages of the turn are appended to the conversation once the first
- * model round completes.
+ * events.
+ *
+ * <p>
+ * Only the replies requesting tool calls are recorded here, with
+ * {@link ModelExecutionContext#appendModelReply(List, AssistantMessage)}, the input
+ * messages of the turn with the first one. The final reply is left to
+ * {@link ChatClientAgent}, once the other advisors modified it, or rejected it and called
+ * the model again.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -64,8 +73,8 @@ class ModelCallAdvisor implements CallAdvisor {
 	/**
 	 * Create the advisor of a turn.
 	 * @param context the context of the agent
-	 * @param input the input messages of the turn, appended to the conversation once the
-	 * first model round completes
+	 * @param input the input messages of the turn, appended to the conversation with the
+	 * first tool call request of the model
 	 */
 	ModelCallAdvisor(ModelExecutionContext context, List<Message> input) {
 		this.context = context;
@@ -78,19 +87,21 @@ class ModelCallAdvisor implements CallAdvisor {
 	@Override
 	public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
 		ChatClientResponse response = this.delegate.adviseCall(request, chain);
-		appendPendingInput();
+		ChatResponse chatResponse = response.chatResponse();
+		Generation result = (chatResponse != null) ? chatResponse.getResult() : null;
+		if (result != null && result.getOutput().hasToolCalls()) {
+			this.context.appendModelReply(this.pendingInput, result.getOutput());
+			this.pendingInput = List.of();
+		}
 		return response;
 	}
 
 	/**
-	 * Append the input messages of the turn to the conversation, if not appended yet, for
-	 * instance when an advisor responded without calling this one.
+	 * Return the input messages of the turn that are not in the conversation yet, no tool
+	 * call request having been appended: the caller appends them with the final reply.
 	 */
-	void appendPendingInput() {
-		if (!this.pendingInput.isEmpty()) {
-			this.context.getConversation().appendMessages(this.context, this.pendingInput);
-			this.pendingInput = List.of();
-		}
+	List<Message> getPendingInput() {
+		return this.pendingInput;
 	}
 
 	@Override

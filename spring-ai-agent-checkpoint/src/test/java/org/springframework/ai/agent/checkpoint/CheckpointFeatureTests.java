@@ -871,6 +871,38 @@ class CheckpointFeatureTests {
 	}
 
 	@Test
+	void toolCallApprovalResumesAToolCallLoopWalkedAsASubgraph() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Sunny in Paris");
+		WeatherTools weatherTools = new WeatherTools();
+		ToolCallInterceptor approval = (jp, name, arguments, context) -> {
+			if (context.consumeResumeValue(ParameterizedTypeReference.forType(String.class)) == null) {
+				throw new InteractionRequiredException("Approve " + name + "?", context.getRunId(), context.getPath());
+			}
+			return jp.proceed(name, arguments, context);
+		};
+		Graph<String, String> graph = Graph.sequence(AgentNodes.subgraph("weather", ToolCallLoop.create())).build();
+		Agent<String, String> agent = ModelGraphAgent.builder(graph, chatModel)
+			.tools(weatherTools)
+			.interceptor(approval)
+			.enable(new CheckpointFeature())
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Weather in Paris?").output())
+			.actual();
+
+		// Resume: the request pending with the conversation the subgraph shares is
+		// restored
+		AgentRunResult<String> result = agent.resumeResult(e.getRunId(), "approved");
+		assertThat(result.output()).isEqualTo("Sunny in Paris");
+		assertThat(weatherTools.invocations).hasValue(1);
+		assertThat(chatModel.getPrompts()).hasSize(2);
+		assertThat(result.messages()).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);
+	}
+
+	@Test
 	void chatClientAgentNestedInAGraph() {
 		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
 			.failure("simulated outage")
