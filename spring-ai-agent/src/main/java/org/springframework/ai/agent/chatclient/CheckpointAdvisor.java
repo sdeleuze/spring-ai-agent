@@ -19,15 +19,12 @@ package org.springframework.ai.agent.chatclient;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.jspecify.annotations.Nullable;
-
-import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.agent.ModelExecutionContext;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
-import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse;
@@ -54,25 +51,18 @@ class CheckpointAdvisor implements CallAdvisor {
 	 */
 	public static final int DEFAULT_ORDER = Ordered.LOWEST_PRECEDENCE - 1001;
 
-	private final ExecutionContext context;
+	private final ModelExecutionContext context;
 
 	private int previousSize = -1;
 
-	/**
-	 * The assistant message requesting tool calls of the last model round, if any.
-	 */
-	private @Nullable AssistantMessage toolCallRequest;
-
-	CheckpointAdvisor(ExecutionContext context) {
+	CheckpointAdvisor(ModelExecutionContext context) {
 		this.context = context;
 	}
 
 	@Override
 	public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
 		checkpoint(request);
-		ChatClientResponse response = chain.nextCall(request);
-		recordToolCallRequest(response);
-		return response;
+		return chain.nextCall(request);
 	}
 
 	/**
@@ -82,10 +72,8 @@ class CheckpointAdvisor implements CallAdvisor {
 	 * @param response the response of the turn
 	 */
 	void completeTurn(ChatResponse response) {
-		AssistantMessage request = this.toolCallRequest;
-		this.toolCallRequest = null;
 		List<Generation> generations = response.getResults();
-		if (request == null || generations.isEmpty()
+		if (this.context.getPendingToolCallRequest() == null || generations.isEmpty()
 				|| !generations.stream().allMatch(CheckpointAdvisor::isReturnDirect)) {
 			return;
 		}
@@ -96,31 +84,26 @@ class CheckpointAdvisor implements CallAdvisor {
 			String data = generation.getOutput().getText();
 			responses.add(new ToolResponse(id, name, (data != null ? data : "")));
 		}
-		appendRound(List.of(request, ToolResponseMessage.builder().responses(responses).build()));
+		completeRound(ToolResponseMessage.builder().responses(responses).build());
 	}
 
 	private static boolean isReturnDirect(Generation generation) {
 		return ToolExecutionResult.FINISH_REASON.equals(generation.getMetadata().getFinishReason());
 	}
 
-	private void recordToolCallRequest(ChatClientResponse response) {
-		ChatResponse chatResponse = response.chatResponse();
-		Generation result = (chatResponse != null ? chatResponse.getResult() : null);
-		this.toolCallRequest = (result != null && result.getOutput().hasToolCalls() ? result.getOutput() : null);
-	}
-
 	private void checkpoint(ChatClientRequest request) {
 		List<Message> history = request.prompt().getInstructions();
 		if (this.previousSize >= 0 && history.size() > this.previousSize
-				&& history.get(history.size() - 1) instanceof ToolResponseMessage) {
-			appendRound(history.subList(this.previousSize, history.size()));
+				&& history.get(history.size() - 1) instanceof ToolResponseMessage results) {
+			completeRound(results);
 		}
 		this.previousSize = history.size();
 	}
 
-	private void appendRound(List<Message> round) {
-		this.context.getConversation().appendMessages(this.context, round);
-		this.context.reportTurnProgress(ChatClientAgent.TOOL_ROUND);
+	private void completeRound(ToolResponseMessage results) {
+		if (this.context.appendToolRound(results)) {
+			this.context.reportTurnProgress(ChatClientAgent.TOOL_ROUND);
+		}
 	}
 
 	@Override

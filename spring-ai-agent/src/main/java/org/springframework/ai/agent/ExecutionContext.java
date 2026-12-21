@@ -336,6 +336,17 @@ public class ExecutionContext {
 		this.pipeline.publish(new TurnProgressedEvent(this.path, step));
 	}
 
+	/**
+	 * Complete the turn of the agent of this context, once it returned its output, before
+	 * its {@link ExecutionContextPropagation} completes. Does nothing by default.
+	 * <p>
+	 * Called by {@link AbstractAgent} for the root or nested context of each agent, not
+	 * for the ones of its subgraphs and parallel branches, nor when the agent fails or is
+	 * interrupted.
+	 */
+	protected void completeTurn() {
+	}
+
 	private static @Nullable Long sum(@Nullable Long tokens, @Nullable Long added) {
 		if (tokens == null) {
 			return added;

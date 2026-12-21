@@ -78,7 +78,8 @@ String answer = agent.result("Weather in Paris?").output();
 - A `RunIdentification` has a **session id**, keying the conversation kept by the `SessionFeature`, and a **run id**, keying the checkpoints of the `CheckpointFeature`.
   Both are generated when not given.
 - **`AbstractAgent<I, O>`** is the base class of the agents.
-- **`ChatClientAgent`** sends the whole conversation followed by its input through the client, appends the input to the conversation once the first model round completes, then each tool round and the reply.
+- **`ChatClientAgent`** sends the whole conversation followed by its input through the client, and appends to the conversation like a `ModelExecutionContext`: the input once the model requests tool calls, then each complete tool round, and the final reply once the client responded, with the input if no tool call was requested.
+  The final reply is the one of the response of the client, so as modified by its advisors, like one redacting it, and without the replies an advisor rejected before calling the model again, like the `StructuredOutputValidationAdvisor`.
   Its instructions are the `defaultSystem` of the client, and no memory advisor should be configured, since the conversation already carries the history.
   The model calls and tool callbacks of the client go through the interceptors of the run and publish their events.
   `inputType(type[, inputMapper])` makes it take any input type, sent as the text of the user message, and `promptInput()` makes it take a `Prompt`.
@@ -112,12 +113,15 @@ An `AgentLifecycleEvent` carries the path of the context of its agent, so its pa
 **`ModelExecutionContext`** adds model calls and tool execution, without exposing the model or the tools: `call()`, `call(Message)`, `callStructured(Message, type)`, `executeToolCalls(List<ToolCall>)` and a read-only `getToolCallbacks()`.
 
 - A call sends the instructions as a system message, followed by a snapshot of the conversation, calls the model outside of the conversation lock, then appends the request and the reply in a single update.
+- A reply with tool calls is kept pending in the storage of the context owning the conversation, shared with its subgraphs, see `getPendingToolCallRequest()`, until `executeToolCalls(..)`, or the next call, sends its results: the tool call request and its results are then appended in a single update, so the conversation only holds complete tool rounds, also when resuming from a checkpoint.
+  A pending request whose results are not sent is appended before the next model call or at the end of the turn, with the result `No result was recorded for this tool call.` for each of its tool calls, like the session extensions do.
+  `AbstractAgent` completes the turn of each agent, so a custom agent running on a `ModelExecutionContext` gets it too.
 - `callStructured(..)` also sends format instructions, not stored either, and keeps the tools available: its `StructuredResponse<T>` holds the converted value, or the tool calls to execute.
 - `executeToolCalls(..)` returns the message of a `ToolExecutionException` caused by a `RuntimeException`, thrown by a failing `@Tool` method or function, as the result of the call, like a `ChatClient` does by default, so the model can recover.
   Other exceptions, like a tool name unknown to the agent, fail the call.
 - The model is called through a `ModelAccessor`: `SimpleModelAccessor` wraps a `ChatModel`, and a custom one can switch models per call.
-- `callModel(List<Message>, ChatOptions)` calls the model with messages and optional options built by the caller, through the interceptors of the run, publishing its events and adding its usage, without the instructions, options and tools of the context, and leaves the conversation unchanged.
-  A `ChatClientAgent` runs on a `ModelExecutionContext` too, without instructions nor tools, whose prompts are built by the advisors of its client, so both agents share the same model calls, while `ExecutionContext` stays free of model concerns for the agents that do not call a model, like A2A ones.
+- `callModel(List<Message>, ChatOptions)` calls the model with messages and optional options built by the caller, through the interceptors of the run, publishing its events and adding its usage, without the instructions, options and tools of the context, and leaves the conversation unchanged; `appendModelReply(..)`, `appendToolRound(..)` and `appendPendingToolCallRequest()` then append the messages with the rules above.
+  A `ChatClientAgent` runs on a `ModelExecutionContext` too, without instructions nor tools, whose prompts are built by the advisors of its client, so both agents share the same model calls and conversation rules, while `ExecutionContext` stays free of model concerns for the agents that do not call a model, like A2A ones.
 
 ## Graphs
 
@@ -492,7 +496,7 @@ They must be thread-safe, since they run concurrently within [parallel branches]
   Running the same `RunIdentification` again after a crash resumes after the last completed step, inside subgraphs and subagents included.
   The checkpoints of a run are deleted once it completes.
   An interrupted run resumes from its last checkpoint, executing again the step that interrupted it, so it can only be resumed if a graph node or a tool round completed before the interruption.
-  For a `ChatClientAgent`, the `CheckpointAdvisor` appends each completed tool round to the conversation and reports a turn progress, so the tools of previous rounds are not executed again.
+  For a `ChatClientAgent`, the `CheckpointAdvisor` reports a turn progress once each tool round is appended to the conversation, so the tools of previous rounds are not executed again.
 - **How a run resumes**: at any nesting depth, where it left off.
   A graph follows its edges again from the output of the last completed node, so its edge conditions and transformers must be pure.
   A [parallel node](#parallel-execution) is atomic: it is executed again as a whole.

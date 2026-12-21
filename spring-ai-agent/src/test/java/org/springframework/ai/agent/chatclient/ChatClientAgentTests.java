@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiFunction;
 
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.ObservationView;
@@ -65,6 +66,7 @@ import org.springframework.ai.agent.tools.ToolListener;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
+import org.springframework.ai.chat.client.advisor.StructuredOutputValidationAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
 import org.springframework.ai.chat.client.advisor.api.StreamAdvisor;
@@ -528,25 +530,10 @@ class ChatClientAgentTests {
 	@Test
 	void inputIsAppendedWhenAnAdvisorRespondsWithoutCallingTheModel() {
 		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Not called");
-		CallAdvisor cache = new CallAdvisor() {
-
-			@Override
-			public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
-				ChatResponse cached = new ChatResponse(List.of(new Generation(new AssistantMessage("Cached"))));
-				return ChatClientResponse.builder().chatResponse(cached).context(request.context()).build();
-			}
-
-			@Override
-			public String getName() {
-				return "cache";
-			}
-
-			@Override
-			public int getOrder() {
-				return Ordered.HIGHEST_PRECEDENCE;
-			}
-
-		};
+		CallAdvisor cache = responseAdvisor((request, chain) -> {
+			ChatResponse cached = new ChatResponse(List.of(new Generation(new AssistantMessage("Cached"))));
+			return ChatClientResponse.builder().chatResponse(cached).context(request.context()).build();
+		});
 		List<Message> published = new CopyOnWriteArrayList<>();
 		Agent<String, String> agent = ChatClientAgent
 			.builder(ChatClient.builder(chatModel).defaultAdvisors(cache).build())
@@ -559,6 +546,74 @@ class ChatClientAgentTests {
 		assertThat(chatModel.getPrompts()).isEmpty();
 		assertThat(result.messages()).extracting(Message::getText).containsExactly("Weather in Paris?", "Cached");
 		assertThat(published).extracting(Message::getText).containsExactly("Weather in Paris?", "Cached");
+	}
+
+	@Test
+	void inputIsAppendedWhenAnAdvisorRespondsWithToolCallsWithoutCallingTheModel() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Not called");
+		AssistantMessage request = AssistantMessage.builder()
+			.content("Asking for the weather")
+			.toolCalls(List.of(new AssistantMessage.ToolCall("1", "function", "getWeather", "{}")))
+			.build();
+		CallAdvisor advisor = responseAdvisor((advisedRequest, chain) -> ChatClientResponse.builder()
+			.chatResponse(new ChatResponse(List.of(new Generation(request))))
+			.context(advisedRequest.context())
+			.build());
+		Agent<String, String> agent = ChatClientAgent
+			.of(ChatClient.builder(chatModel).defaultAdvisors(advisor).build());
+
+		AgentRunResult<String> result = agent.result("Weather in Paris?");
+
+		assertThat(result.output()).isEqualTo("Asking for the weather");
+		assertThat(result.messages()).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "false", "true" })
+	void finalReplyIsAppendedAsModifiedByTheAdvisors(boolean modelStreaming) throws Exception {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Sunny, call 555-0100");
+		CallAdvisor redaction = responseAdvisor((request, chain) -> {
+			ChatClientResponse response = chain.nextCall(request);
+			String text = response.chatResponse().getResult().getOutput().getText().replace("555-0100", "[redacted]");
+			return response.mutate()
+				.chatResponse(new ChatResponse(List.of(new Generation(new AssistantMessage(text)))))
+				.build();
+		});
+		List<Message> published = new CopyOnWriteArrayList<>();
+		Agent<String, String> agent = ChatClientAgent
+			.builder(ChatClient.builder(chatModel).defaultTools(new WeatherTools()).defaultAdvisors(redaction).build())
+			.listener(AgentListener.of(MessageEvent.class, event -> published.add(event.message())))
+			.build();
+
+		AgentRunResult<String> result = (modelStreaming ? agent.run("Weather in Paris?").result()
+				: agent.result("Weather in Paris?"));
+
+		assertThat(result.output()).isEqualTo("Sunny, call [redacted]");
+		assertThat(result.messages()).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);
+		assertThat(result.messages()).last().extracting(Message::getText).isEqualTo("Sunny, call [redacted]");
+		assertThat(published).containsExactlyElementsOf(result.messages());
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "false", "true" })
+	void replyRejectedByAnAdvisorIsNotAppended(boolean modelStreaming) throws Exception {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Sunny in Paris")
+			.reply("{\"city\":\"Paris\",\"sunny\":true}");
+		ChatClient chatClient = ChatClient.builder(chatModel)
+			.defaultAdvisors(StructuredOutputValidationAdvisor.builder().outputType(Forecast.class).build())
+			.build();
+		Agent<String, Forecast> agent = ChatClientAgent.of(chatClient, Forecast.class);
+
+		AgentRunResult<Forecast> result = (modelStreaming ? agent.run("Weather in Paris?").result()
+				: agent.result("Weather in Paris?"));
+
+		assertThat(result.output()).isEqualTo(new Forecast("Paris", true));
+		assertThat(chatModel.getPrompts()).hasSize(2);
+		assertThat(texts(result.messages())).containsExactly("Weather in Paris?",
+				"{\"city\":\"Paris\",\"sunny\":true}");
 	}
 
 	@ParameterizedTest
@@ -659,6 +714,31 @@ class ChatClientAgentTests {
 
 	private static Feature recorder(List<String> events) {
 		return new Recorder(events);
+	}
+
+	/**
+	 * An advisor outside of the tool loop.
+	 */
+	private static CallAdvisor responseAdvisor(
+			BiFunction<ChatClientRequest, CallAdvisorChain, ChatClientResponse> advice) {
+		return new CallAdvisor() {
+
+			@Override
+			public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+				return advice.apply(request, chain);
+			}
+
+			@Override
+			public String getName() {
+				return "response";
+			}
+
+			@Override
+			public int getOrder() {
+				return Ordered.HIGHEST_PRECEDENCE;
+			}
+
+		};
 	}
 
 	private static List<String> texts(List<Message> messages) {

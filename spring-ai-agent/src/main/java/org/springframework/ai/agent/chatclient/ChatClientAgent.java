@@ -56,10 +56,13 @@ import org.springframework.util.Assert;
  * A new invocation sends the conversation followed by its input through the client. The
  * agent performs the model calls of the client's tool loop, in place of the last advisor
  * of the client, like a {@link ModelExecutionContext#callModel(List, ChatOptions)
- * ModelExecutionContext}. The input is appended to the conversation once the first model
- * round completes, then the reply. The client's default system text supplies the agent
- * instructions. Do not configure a memory advisor: the conversation already carries the
- * history.
+ * ModelExecutionContext}. The input is appended to the conversation once the model
+ * requests tool calls, then each complete tool round, and the final reply once the client
+ * responded, with the input if the model requested no tool call. The final reply is the
+ * one of the response of the client, so as modified by its advisors, like one redacting
+ * it, and without the replies an advisor rejected before calling the model again. The
+ * client's default system text supplies the agent instructions. Do not configure a memory
+ * advisor: the conversation already carries the history.
  *
  * <p>
  * Model and tool calls participate in the execution pipeline. Advisors can obtain the
@@ -202,7 +205,7 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 		List<Message> messages = new ArrayList<>(conversation.getMessages());
 		messages.addAll(inputMessages);
 		Prompt toSend = new Prompt(messages, options);
-		// The ModelCallAdvisor appends the input once the first model round completes
+		// The ModelCallAdvisor appends the input with the first tool call request, if any
 		ModelCallAdvisor modelCallAdvisor = new ModelCallAdvisor(context, inputMessages);
 		CheckpointAdvisor checkpointAdvisor = new CheckpointAdvisor(context);
 		ChatClientRequestSpec request = this.chatClient.prompt(toSend)
@@ -222,14 +225,15 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 				.cast(Objects.requireNonNull(Objects.requireNonNull(response.getResult()).getOutput().getText(),
 						"The ChatClient returned no content"));
 		}
-		// If an advisor responded without calling the ModelCallAdvisor
-		modelCallAdvisor.appendPendingInput();
 		// The last tool round, if its tools returned their result directly
 		checkpointAdvisor.completeTurn(response);
-		// The reply of the model, with its metadata
 		AssistantMessage reply = Objects.requireNonNull(response.getResult(), "The ChatClient returned no result")
 			.getOutput();
-		conversation.appendMessages(context, List.of(reply));
+		// A pending tool call request returned by the client instead of being executed is
+		// appended when the turn completes
+		if (!reply.hasToolCalls() || context.getPendingToolCallRequest() == null) {
+			context.appendModelReply(modelCallAdvisor.getPendingInput(), reply);
+		}
 		return output;
 	}
 
