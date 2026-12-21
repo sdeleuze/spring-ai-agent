@@ -56,6 +56,12 @@ import org.springframework.util.Assert;
  * Model and tool operations publish events through the pipeline. Agent instructions are
  * sent as a system message on each model call and are not stored in the conversation.
  *
+ * <p>
+ * An agent building its prompts itself, like a
+ * {@link org.springframework.ai.agent.chatclient.ChatClientAgent} with the advisors of
+ * its client, calls the model with {@link #callModel(List, ChatOptions)}, and appends the
+ * messages to the conversation itself.
+ *
  * @author Sebastien Deleuze
  * @author Eric Bottard
  * @author Christian Tzolov
