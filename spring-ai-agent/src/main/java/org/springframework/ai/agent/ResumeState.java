@@ -31,7 +31,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.node.NullNode;
 
-import org.springframework.ai.agent.graph.NodeResumeState;
 import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.util.Assert;
@@ -48,8 +47,7 @@ import org.springframework.util.Assert;
  * of the nested context of the child, so the chain of names plays the role of the
  * {@link ExecutionContext#getPath() path} of the point to resume from. The innermost
  * level has no name: its conversation and storage are enough for its agent to resume its
- * turn, see {@link TurnHook}. Specific agent implementations can extend it to capture
- * more state, like the output of a graph node.
+ * turn, see {@link TurnHook}, like a graph its last completed node.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
@@ -57,7 +55,7 @@ import org.springframework.util.Assert;
  * @see ExecutionContext#restoreResumeState(Class)
  */
 @JsonTypeInfo(use = Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
-@JsonSubTypes({ @Type(value = ResumeState.class, name = "rs"), @Type(value = NodeResumeState.class, name = "graph") })
+@JsonSubTypes(@Type(value = ResumeState.class, name = "rs"))
 public class ResumeState {
 
 	/**
@@ -186,7 +184,7 @@ public class ResumeState {
 	/**
 	 * Return the non-hierarchical name of the nested context of the {@link #getChild()
 	 * child}, like the name of the graph node running a subagent or a subgraph, or
-	 * {@code null} for the innermost level, unless extended like {@code NodeResumeState}.
+	 * {@code null} for the innermost level.
 	 */
 	public @Nullable String getName() {
 		return this.name;

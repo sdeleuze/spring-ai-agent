@@ -27,7 +27,7 @@ The terms are aligned with the [turn status](https://spring-ai-community.github.
 - **Tool round**: a tool call request of the model and the results of its tool calls.
 - **Step**: a part of a turn ending at a point the turn can be resumed from, like a completed graph node, a completed tool round of a `ChatClientAgent`, or an A2A task asking for input.
   Agents report the end of each step with `ExecutionContext#reportTurnProgress(step)`, which invokes the `TurnHook`s, like the one of the `CheckpointFeature` saving a checkpoint, then publishes a `TurnProgressedEvent`.
-  The conversation and storage of the context are then enough to resume the turn: the name of a step, like `tool-round`, only tells hooks and listeners what completed, and is not unique.
+  The conversation and storage of the context are then enough to resume the turn: the name of a step, like the one of a graph node or `tool-round`, only tells hooks and listeners what completed, and is not unique.
 - **Resume state**: a checkpoint, the chain of the states of the nested contexts of the run, from the root one to the innermost one, see `ResumeState`.
   Each level but the innermost one names the nested context its child resumes in, like the graph node running a subagent.
 
@@ -408,14 +408,14 @@ A **`Feature`** installs into the `ExecutionPipeline` of an agent, with `install
 | [Interceptors](#interceptors) (`AgentInterceptor<J>`) | Wrap operations, change their arguments or result, retry or skip them | Inline, fail-fast, the last installed outermost, the ones of a parent outermost |
 | [Listeners](#listeners) (`AgentListener<E>`) | Logging, tracing, metrics, user interfaces, evaluation | Asynchronous, with the event only, failures logged and isolated |
 
-A feature can implement the interfaces it needs and install itself, like `CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterceptor`.
+A feature can implement the interfaces it needs and install itself, like `CheckpointFeature implements Feature, RunHook, TurnHook`.
 It is enabled with `.enable(feature)` on an agent builder, or a lambda: `.enable(pipeline -> pipeline.installHook(..).installInterceptor(..))`.
 The `.hook(..)`, `.listener(..)` and `.interceptor(..)` builder shortcuts enable a single one.
 
 | Feature | Extension points |
 | --- | --- |
 | `SessionFeature` | `RunHook#onRunStart` restores the conversation of the session, a `ConversationInterceptor` only allows appending to it, and `RunHook#onRunCompletion` appends the messages of the run to it, compacting it if configured |
-| `CheckpointFeature` | `RunHook#onRunStart` restores the latest checkpoint, a `NodeInterceptor` saves one after each node, `TurnHook#onTurnProgress` one after each tool round of a `ChatClientAgent`, and `RunHook#onRunCompletion` deletes them |
+| `CheckpointFeature` | `RunHook#onRunStart` restores the latest checkpoint, `TurnHook#onTurnProgress` saves one at the end of each [step](#vocabulary), like a completed graph node or a tool round of a `ChatClientAgent`, and `RunHook#onRunCompletion` deletes them |
 
 **Events** are immutable records implementing `AgentEvent`, an open interface, carrying a `path()`, typically the one of their context, published once with `context.getPipeline().publish(event)`.
 Each listener interface routes the events of its concern to its methods with `instanceof` checks, so a concern added by another module follows the same pattern without changing the core.
@@ -424,7 +424,7 @@ Each listener interface routes the events of its concern to its methods with `in
 | --- | --- | --- | --- | --- |
 | `RunStartedEvent`, `RunCompletedEvent`, `RunFailedEvent`, `RunInterruptedEvent` | By the top-level agent only, when the run starts or resumes, and when it ends | `RunListener` | `RunHook` | |
 | `AgentStartedEvent`, `AgentResumedEvent`, `AgentCompletedEvent`, `AgentFailedEvent`, `AgentInterruptedEvent` | By every agent, the top-level one and subagents, around its invocation | `AgentLifecycleListener` | `AgentLifecycleHook` | |
-| `TurnProgressedEvent` | When a `ChatClientAgent` completes a round of its tool loop, or when the task of an `A2ANativeRemoteAgent` asks for input or authentication | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
+| `TurnProgressedEvent` | At the end of each [step](#vocabulary) of a turn: when a graph node completes, when a `ChatClientAgent` completes a round of its tool loop, or when the task of an `A2ANativeRemoteAgent` asks for input or authentication | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
 | `NodeStartedEvent`, `NodeCompletedEvent`, `NodeFailedEvent` | Around each node execution | `NodeListener` | | `NodeInterceptor` |
 | `ModelCallStartedEvent`, `ModelCallCompletedEvent`, `ModelCallFailedEvent` | Around each model call | `ModelListener` | | `ModelCallInterceptor` |
 | `ModelFrameEvent` | For each content frame of a model response: its deltas with model streaming, then its complete frames | `ModelListener` | | |
@@ -448,6 +448,7 @@ They are named `on` + the event published right after them, while `before`/`afte
 - **Exactly one terminal callback** is invoked on each hook whose start callback returned normally, so a hook releasing what it set up must do it in all three.
   A hook whose start callback throws must clean up itself.
 - **`TurnHook#onTurnProgress(step, context)`** is invoked at the end of each [step](#vocabulary) of a turn, before the `TurnProgressedEvent`, at any nesting level, see `ExecutionContext#reportTurnProgress(step)`.
+  The `GraphWalker` records the name and output of each completed node in the storage of the context before reporting it, while the `NodeEvent`s of a graph keep the details specific to its nodes, like their input and output.
 
 ### Lifecycles
 
@@ -487,7 +488,7 @@ They must be thread-safe, since they run concurrently within [parallel branches]
 
 ## Durability and human in the loop
 
-- **`CheckpointFeature`** saves a checkpoint after each node and each turn progress, with an `InMemoryCheckpointStore` or a `FileCheckpointStore`.
+- **`CheckpointFeature`** saves a checkpoint at the end of each step, with an `InMemoryCheckpointStore` or a `FileCheckpointStore`.
   Running the same `RunIdentification` again after a crash resumes after the last completed step, inside subgraphs and subagents included.
   The checkpoints of a run are deleted once it completes.
   An interrupted run resumes from its last checkpoint, executing again the step that interrupted it, so it can only be resumed if a graph node or a tool round completed before the interruption.

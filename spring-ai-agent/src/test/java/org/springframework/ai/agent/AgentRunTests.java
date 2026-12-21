@@ -125,8 +125,8 @@ class AgentRunTests {
 		assertThat(events).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
 					"TextDelta Sunny", "TextDelta  in", "TextDelta  Paris", "TextComplete Sunny in Paris",
-					"ModelCallCompleted", "Message USER", "Message ASSISTANT", "NodeCompleted nodeSendInput",
-					"AgentCompleted Sunny in Paris", "RunCompleted Sunny in Paris");
+					"ModelCallCompleted", "Message USER", "Message ASSISTANT", "TurnProgressed",
+					"NodeCompleted nodeSendInput", "AgentCompleted Sunny in Paris", "RunCompleted Sunny in Paris");
 		assertThat(events).allSatisfy(event -> assertThat(event.path()).isEqualTo(""));
 		assertThat(((RunStartedEvent) events.get(0)).runId()).isEqualTo(runId);
 		assertThat(((RunCompletedEvent) events.get(events.size() - 1)).runId()).isEqualTo(runId);
@@ -338,8 +338,9 @@ class AgentRunTests {
 		assertThat(events).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
 					"ToolCallComplete getWeather", "ModelCallCompleted", "Message USER", "Message ASSISTANT",
-					"NodeCompleted nodeSendInput", "NodeStarted nodeExecuteTool", "ToolCallStarted getWeather",
-					"ToolCallFailed getWeather", "NodeFailed nodeExecuteTool", "AgentFailed", "RunFailed");
+					"TurnProgressed", "NodeCompleted nodeSendInput", "NodeStarted nodeExecuteTool",
+					"ToolCallStarted getWeather", "ToolCallFailed getWeather", "NodeFailed nodeExecuteTool",
+					"AgentFailed", "RunFailed");
 		assertThat(((RunFailedEvent) events.get(events.size() - 1)).error())
 			.hasRootCauseMessage("Tool Callback could not be resolved: getWeather");
 	}
@@ -629,7 +630,7 @@ class AgentRunTests {
 		assertThat(events).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
 					"ReasoningComplete Thinking", "TextComplete Recorded", "ModelCallCompleted", "Message USER",
-					"Message ASSISTANT", "NodeCompleted nodeSendInput", "AgentCompleted Recorded",
+					"Message ASSISTANT", "TurnProgressed", "NodeCompleted nodeSendInput", "AgentCompleted Recorded",
 					"RunCompleted Recorded");
 	}
 
@@ -684,8 +685,8 @@ class AgentRunTests {
 		assertThat(events).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
 					"TextDelta Sun", "ReasoningComplete Thinking", "TextComplete Recorded", "ModelCallCompleted",
-					"Message USER", "Message ASSISTANT", "NodeCompleted nodeSendInput", "AgentCompleted Recorded",
-					"RunCompleted Recorded");
+					"Message USER", "Message ASSISTANT", "TurnProgressed", "NodeCompleted nodeSendInput",
+					"AgentCompleted Recorded", "RunCompleted Recorded");
 	}
 
 	@Test
@@ -780,7 +781,8 @@ class AgentRunTests {
 		assertThat(observed).map(AgentRunTests::describe)
 			.containsExactly("RunStarted", "AgentStarted", "NodeStarted nodeSendInput", "ModelCallStarted",
 					"TextComplete Sunny in Paris", "ModelCallCompleted", "Message USER", "Message ASSISTANT",
-					"NodeCompleted nodeSendInput", "AgentCompleted Sunny in Paris", "RunCompleted Sunny in Paris");
+					"TurnProgressed", "NodeCompleted nodeSendInput", "AgentCompleted Sunny in Paris",
+					"RunCompleted Sunny in Paris");
 	}
 
 	@Test
@@ -1030,6 +1032,9 @@ class AgentRunTests {
 		}
 		if (event instanceof NodeStartedEvent e) {
 			return "NodeStarted " + e.node();
+		}
+		if (event instanceof TurnProgressedEvent) {
+			return "TurnProgressed";
 		}
 		if (event instanceof NodeCompletedEvent e) {
 			return "NodeCompleted " + e.node();
