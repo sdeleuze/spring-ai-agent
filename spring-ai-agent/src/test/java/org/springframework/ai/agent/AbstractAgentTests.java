@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.spring.streamsource.Source;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.node.NullNode;
 
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentCompletedEvent;
 import org.springframework.ai.agent.AgentLifecycleEvent.AgentInterruptedEvent;
@@ -205,7 +206,7 @@ class AbstractAgentTests {
 			@Override
 			public void onRunStart(ExecutionContext context) {
 				if (interrupted.getAndSet(false)) {
-					context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+					context.setResumeState(new ResumeState(List.of(), Map.of(), null, NullNode.instance));
 				}
 			}
 
@@ -264,7 +265,7 @@ class AbstractAgentTests {
 
 			@Override
 			public void onRunStart(ExecutionContext context) {
-				context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+				context.setResumeState(new ResumeState(List.of(), Map.of(), null, NullNode.instance));
 			}
 
 		}).resumable().build();
@@ -316,7 +317,7 @@ class AbstractAgentTests {
 
 					@Override
 					public void onRunStart(ExecutionContext context) {
-						context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+						context.setResumeState(new ResumeState(List.of(), Map.of(), null, NullNode.instance));
 					}
 
 				});
@@ -407,11 +408,12 @@ class AbstractAgentTests {
 	private static ExecutionContext parentResumingFrom(String name) {
 		ExecutionContext interrupted = TestContexts.root();
 		interrupted.getConversation().appendMessages(interrupted, List.of(new UserMessage("hello")));
-		ResumeState subagentState = ResumeState.forLeaf("step",
-				interrupted.getConversation().toSerializedForm(interrupted.getJsonMapper()), Map.of(), null);
+		ResumeState subagentState = new ResumeState(
+				interrupted.getConversation().toSerializedForm(interrupted.getJsonMapper()), Map.of(), null,
+				NullNode.instance);
 		ExecutionContext parent = TestContexts.root();
-		parent.setResumeState(ResumeState.forNonLeaf(name, List.of(), Map.of(), subagentState, null,
-				parent.getJsonMapper().nullNode()));
+		parent.setResumeState(new ParentResumeState(List.of(), Map.of(), null, parent.getJsonMapper().nullNode(), name,
+				subagentState));
 		assertThat(parent.restoreResumeState(ResumeState.class)).isNotNull();
 		return parent;
 	}

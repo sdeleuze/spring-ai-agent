@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.node.NullNode;
 
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.graph.GraphAgent;
@@ -225,7 +226,7 @@ class ExecutionContextTests {
 	void restoreResumeStateOfAnotherType() {
 		ExecutionContext context = TestContexts.root(new RunIdentification("s-1", "r-1"));
 		assertThat(context.restoreResumeState(NodeResumeState.class)).isNull();
-		context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+		context.setResumeState(new ResumeState(List.of(), Map.of(), null, NullNode.instance));
 
 		assertThatIllegalStateException().isThrownBy(() -> context.restoreResumeState(NodeResumeState.class))
 			.withMessageStartingWith("The resume state of the context at path '' of run")

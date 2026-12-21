@@ -622,7 +622,8 @@ class ChatClientAgentTests {
 		assertThat(events).filteredOn(MessageEvent.class::isInstance)
 			.extracting(event -> ((MessageEvent) event).message())
 			.containsExactlyElementsOf(result.messages());
-		assertThat(events).filteredOn(TurnProgressedEvent.class::isInstance).hasSize(1);
+		assertThat(events).filteredOn(TurnProgressedEvent.class::isInstance)
+			.containsExactly(new TurnProgressedEvent("", ChatClientAgent.TOOL_ROUND));
 	}
 
 	@ParameterizedTest

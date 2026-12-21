@@ -438,7 +438,9 @@ public class ExecutionContext {
 	 * belongs to. It is saved in the {@link ResumeState} of this level, so that the node
 	 * running a subgraph or a subagent gets its input back when resuming.
 	 * @return the input, or {@code null} if not set, which is the case of the root
-	 * context of a run that is resuming
+	 * context of a run that is resuming, and of the one of a subagent
+	 * {@link Agent#resumeNestedResult(ExecutionContext, String, ExecutionContextPropagation, Object)
+	 * resumed} without input
 	 */
 	public @Nullable Object getInputValue() {
 		return this.inputValue;
@@ -486,11 +488,11 @@ public class ExecutionContext {
 	 * Consume a pending state of the given type and restore its conversation, storage,
 	 * and usage, if present.
 	 * <p>
-	 * The {@link ResumeState#getChild() child state}, the one of the next nesting level,
-	 * becomes the pending state, transferred to the next nested context, of a subgraph or
-	 * of a subagent. This allows agents to resume at any nesting depth.
-	 * @return the consumed resume state, giving the {@link ResumeState#getName() step} to
-	 * resume, or {@code null} if there is no pending resume state
+	 * The {@link ParentResumeState#getChild() child state}, the one of the next nesting
+	 * level, becomes the pending state, transferred to the next nested context, of a
+	 * subgraph or of a subagent. This allows agents to resume at any nesting depth.
+	 * @return the consumed resume state, a {@link ParentResumeState} if there is a nested
+	 * context to resume in, or {@code null} if there is no pending resume state
 	 * @throws IllegalStateException if the pending resume state is not of the given type
 	 */
 	public <S extends ResumeState> @Nullable S restoreResumeState(Class<S> type) {
@@ -505,8 +507,8 @@ public class ExecutionContext {
 		this.resumeState = null;
 		restoreFrom(state);
 		// Transferred to the next nested context by the constructor
-		if (state.hasChild()) {
-			this.resumeState = state.getChild();
+		if (state instanceof ParentResumeState parentState) {
+			this.resumeState = parentState.getChild();
 		}
 		return state;
 	}

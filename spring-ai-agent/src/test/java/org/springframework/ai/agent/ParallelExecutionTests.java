@@ -33,6 +33,7 @@ import io.spring.streamsource.BlockingQueueExchange;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import tools.jackson.databind.node.NullNode;
 
 import org.springframework.ai.agent.ParallelExecution.Branch;
 import org.springframework.ai.agent.SelectionPolicy.Selection;
@@ -150,7 +151,7 @@ class ParallelExecutionTests {
 
 	@Test
 	void pendingResumeStateIsNotTakenOverByABranch() {
-		this.context.setResumeState(ResumeState.forLeaf("node", List.of(), Map.of(), null));
+		this.context.setResumeState(new ResumeState(List.of(), Map.of(), null, NullNode.instance));
 		Branch<String> branch = new Branch<>("a", ctx -> "a");
 
 		assertThatIllegalStateException()

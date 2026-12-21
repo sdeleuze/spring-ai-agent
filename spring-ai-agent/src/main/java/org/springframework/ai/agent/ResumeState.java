@@ -20,7 +20,6 @@ import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonSubTypes.Type;
@@ -29,23 +28,21 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo.Id;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.annotation.JsonDeserialize;
-import tools.jackson.databind.node.NullNode;
 
 import org.springframework.ai.agent.graph.NodeResumeState;
 import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.metadata.Usage;
-import org.springframework.util.Assert;
 
 /**
  * A serializable data structure that captures the state of an {@link ExecutionContext} so
  * that {@link Agent#result(Object, RunIdentification) running} can resume from some
  * point.
  * <p>
- * A resume state describes one level of nesting: the {@link #getName() name} of the step
- * to resume from, and the conversation, storage and {@link #getUsage() usage} of the
- * context at that level. When that step runs a subagent or a subgraph, the state of the
- * next nesting level is the {@link #getChild() child}, so the chain of names plays the
- * role of the {@link ExecutionContext#getPath() path} of the point to resume from.
+ * A resume state describes one level of nesting: the conversation, storage and
+ * {@link #getUsage() usage} of the context at that level. When the turn was checkpointed
+ * while that level ran a subagent or a subgraph, it is a {@link ParentResumeState}, which
+ * also holds the state of the next nesting level. The conversation and storage of the
+ * innermost level are enough for its agent to resume its turn, see {@link TurnHook}.
  * Specific agent implementations can extend it to capture more state, like the output of
  * a graph node.
  *
@@ -55,20 +52,9 @@ import org.springframework.util.Assert;
  * @see ExecutionContext#restoreResumeState(Class)
  */
 @JsonTypeInfo(use = Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
-@JsonSubTypes({ @Type(value = ResumeState.class, name = "rs"), @Type(value = NodeResumeState.class, name = "graph") })
+@JsonSubTypes({ @Type(value = ResumeState.class, name = "rs"), @Type(value = ParentResumeState.class, name = "parent"),
+		@Type(value = NodeResumeState.class, name = "graph") })
 public class ResumeState {
-
-	/**
-	 * The resume state of the subagent or subgraph run by the step, if any.
-	 */
-	@JsonProperty("child")
-	protected final @Nullable ResumeState child;
-
-	/**
-	 * The non-hierarchical name of the step of this level to resume from, like a graph
-	 * node name. Nesting is captured via {@link #child}.
-	 */
-	protected final String name;
 
 	/**
 	 * The serialized {@link ExecutionContext#getConversation() conversation}.
@@ -89,62 +75,24 @@ public class ResumeState {
 	private final JsonNode serializedInputValue;
 
 	/**
-	 * Create a resume state, see {@link #forLeaf} and {@link #forNonLeaf}.
+	 * Create a resume state.
 	 * @param serializedConversation the serialized conversation of the context of this
 	 * level
 	 * @param serializedStorage the serialized storage of the context of this level
-	 * @param child the resume state of the next nesting level, if any
-	 * @param name the name of the step of this level to resume from
 	 * @param usage the {@link ExecutionContext#getUsage() usage} of the context of this
 	 * level, if any
-	 * @param serializedInputValue the serialized value that was input to this level
+	 * @param serializedInputValue the serialized input of the context of this level, a
+	 * JSON {@code null} if it has none, see {@link #getSerializedInputValue()}
 	 */
 	@JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
 	public ResumeState(@JsonProperty("serializedConversation") List<JsonNode> serializedConversation,
 			@JsonProperty("serializedStorage") Map<String, JsonNode> serializedStorage,
-			@JsonProperty("child") @Nullable ResumeState child, @JsonProperty("name") String name,
 			@JsonProperty("usage") @JsonDeserialize(as = DefaultUsage.class) @Nullable Usage usage,
 			@JsonProperty("serializedInputValue") JsonNode serializedInputValue) {
 		this.serializedConversation = serializedConversation;
 		this.serializedStorage = serializedStorage;
-		this.child = child;
-		this.name = name;
 		this.usage = usage;
 		this.serializedInputValue = serializedInputValue;
-	}
-
-	/**
-	 * Create the resume state of the innermost level, which has no child, with a
-	 * {@code null} input.
-	 * @param usage the {@link ExecutionContext#getUsage() usage} of the context of this
-	 * level
-	 */
-	public static ResumeState forLeaf(String name, List<JsonNode> serializedConversation,
-			Map<String, JsonNode> serializedStorage, @Nullable Usage usage) {
-		return forLeaf(name, serializedConversation, serializedStorage, usage, NullNode.instance);
-	}
-
-	/**
-	 * Create the resume state of the innermost level, which has no child.
-	 * @param usage the {@link ExecutionContext#getUsage() usage} of the context of this
-	 * level
-	 * @param serializedInputValue the serialized input of the context of this level
-	 */
-	public static ResumeState forLeaf(String name, List<JsonNode> serializedConversation,
-			Map<String, JsonNode> serializedStorage, @Nullable Usage usage, JsonNode serializedInputValue) {
-		return new ResumeState(serializedConversation, serializedStorage, null, name, usage, serializedInputValue);
-	}
-
-	/**
-	 * Create the resume state of a level whose step runs a subagent or a subgraph.
-	 * @param usage the {@link ExecutionContext#getUsage() usage} of the context of this
-	 * level
-	 * @param serializedInputValue the serialized input of the context of this level
-	 */
-	public static ResumeState forNonLeaf(String name, List<JsonNode> serializedConversation,
-			Map<String, JsonNode> serializedStorage, ResumeState child, @Nullable Usage usage,
-			JsonNode serializedInputValue) {
-		return new ResumeState(serializedConversation, serializedStorage, child, name, usage, serializedInputValue);
 	}
 
 	/**
@@ -164,30 +112,6 @@ public class ResumeState {
 	}
 
 	/**
-	 * Get the resume state of the next nesting level.
-	 * @throws IllegalStateException if there is none, see {@link #hasChild()}
-	 */
-	@JsonIgnore
-	public ResumeState getChild() {
-		Assert.state(this.child != null, "child must not be null");
-		return this.child;
-	}
-
-	/**
-	 * Return whether there is a resume state for the next nesting level.
-	 */
-	public boolean hasChild() {
-		return this.child != null;
-	}
-
-	/**
-	 * Return the non-hierarchical name of the step of this level to resume from.
-	 */
-	public String getName() {
-		return this.name;
-	}
-
-	/**
 	 * The {@link ExecutionContext#getUsage() usage} of the context of this level so far,
 	 * the one of the run for the root level, or {@code null} for states stored without
 	 * it.
@@ -198,7 +122,12 @@ public class ResumeState {
 
 	/**
 	 * The serialized {@link ExecutionContext#getInputValue() input} of the context of
-	 * this level, which is the input of the step of the previous level that runs it.
+	 * this level, which is the input of the graph node or agent tool of the previous
+	 * level that runs it.
+	 * <p>
+	 * It is a JSON {@code null} for a level which was itself resumed, without input, like
+	 * the root one of a resumed run. A level run by a graph node always has one, to
+	 * execute this node again when resuming.
 	 */
 	public JsonNode getSerializedInputValue() {
 		return this.serializedInputValue;

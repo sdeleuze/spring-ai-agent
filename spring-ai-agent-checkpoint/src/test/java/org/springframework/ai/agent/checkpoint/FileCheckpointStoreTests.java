@@ -29,9 +29,13 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.NullNode;
+import tools.jackson.databind.node.StringNode;
 
+import org.springframework.ai.agent.ParentResumeState;
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunIdentification;
+import org.springframework.ai.chat.metadata.DefaultUsage;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -48,7 +52,24 @@ class FileCheckpointStoreTests {
 		checkpointStore.save(runId, snapshot("first"));
 		checkpointStore.save(runId, snapshot("second"));
 
-		assertThat(checkpointStore.getLatestSnapshot(runId)).extracting(ResumeState::getName).isEqualTo("second");
+		assertThat(checkpointStore.getLatestSnapshot(runId)).isInstanceOfSatisfying(ParentResumeState.class,
+				state -> assertThat(state.getChildName()).isEqualTo("second"));
+	}
+
+	@Test
+	void restoresEachNestingLevel(@TempDir Path dir) {
+		FileCheckpointStore checkpointStore = new FileCheckpointStore(dir.toFile());
+		RunIdentification runId = RunIdentification.random();
+		ResumeState innermost = new ResumeState(List.of(), Map.of("key", StringNode.valueOf("value")),
+				new DefaultUsage(1, 2), StringNode.valueOf("input"));
+
+		checkpointStore.save(runId,
+				new ParentResumeState(List.of(), Map.of(), new DefaultUsage(3, 4), NullNode.instance, "agent",
+						new ParentResumeState(List.of(), Map.of(), null, NullNode.instance, "subgraph", innermost)));
+
+		assertThat(checkpointStore.getLatestSnapshot(runId)).usingRecursiveComparison()
+			.isEqualTo(new ParentResumeState(List.of(), Map.of(), new DefaultUsage(3, 4), NullNode.instance, "agent",
+					new ParentResumeState(List.of(), Map.of(), null, NullNode.instance, "subgraph", innermost)));
 	}
 
 	@Test
@@ -70,7 +91,8 @@ class FileCheckpointStoreTests {
 		assertThat(filesIn(dir)).containsExactly(checkpoints);
 		assertThat(filesIn(checkpoints)).singleElement()
 			.satisfies(file -> assertThat(file.getFileName().toString()).matches("[0-9a-f]{64}-[0-9a-f]{64}\\.json"));
-		assertThat(checkpointStore.getLatestSnapshot(runId)).extracting(ResumeState::getName).isEqualTo("step");
+		assertThat(checkpointStore.getLatestSnapshot(runId)).isInstanceOfSatisfying(ParentResumeState.class,
+				state -> assertThat(state.getChildName()).isEqualTo("step"));
 	}
 
 	@Test
@@ -106,7 +128,8 @@ class FileCheckpointStoreTests {
 		checkpointStore.delete(RunIdentification.random());
 
 		assertThat(checkpointStore.getLatestSnapshot(runId)).isNull();
-		assertThat(checkpointStore.getLatestSnapshot(otherRunId)).extracting(ResumeState::getName).isEqualTo("other");
+		assertThat(checkpointStore.getLatestSnapshot(otherRunId)).isInstanceOfSatisfying(ParentResumeState.class,
+				state -> assertThat(state.getChildName()).isEqualTo("other"));
 		assertThat(filesIn(dir)).hasSize(1);
 	}
 
@@ -128,15 +151,15 @@ class FileCheckpointStoreTests {
 		FileCheckpointStore checkpointStore = new FileCheckpointStore(dir.toFile());
 		RunIdentification runId = RunIdentification.random();
 		JsonMapper jsonMapper = JsonMapper.shared();
-		checkpointStore.save(runId,
-				ResumeState.forLeaf("step", List.of(), Map.of(), null, jsonMapper.valueToTree(value)));
+		checkpointStore.save(runId, new ResumeState(List.of(), Map.of(), null, jsonMapper.valueToTree(value)));
 		ResumeState restored = checkpointStore.getLatestSnapshot(runId);
 		assertThat(restored).isNotNull();
 		return jsonMapper.treeToValue(restored.getSerializedInputValue(), type);
 	}
 
 	private static ResumeState snapshot(String name) {
-		return ResumeState.forLeaf(name, List.of(), Map.of(), null);
+		return new ParentResumeState(List.of(), Map.of(), null, NullNode.instance, name,
+				new ResumeState(List.of(), Map.of(), null, NullNode.instance));
 	}
 
 	private static List<Path> filesIn(Path dir) throws IOException {

@@ -40,6 +40,8 @@ import org.springframework.ai.chat.metadata.Usage;
  */
 public class NodeResumeState extends ResumeState {
 
+	private final String name;
+
 	/**
 	 * The serialized representation of the output of the last successful node.
 	 */
@@ -61,7 +63,8 @@ public class NodeResumeState extends ResumeState {
 			@JsonProperty("name") String nodeName, @JsonProperty("serializedNodeOutput") JsonNode serializedNodeOutput,
 			@JsonProperty("usage") @JsonDeserialize(as = DefaultUsage.class) @Nullable Usage usage,
 			@JsonProperty("serializedInputValue") JsonNode serializedInputValue) {
-		super(serializedConversation, serializedStorage, null, nodeName, usage, serializedInputValue);
+		super(serializedConversation, serializedStorage, usage, serializedInputValue);
+		this.name = nodeName;
 		this.serializedNodeOutput = serializedNodeOutput;
 	}
 
@@ -76,6 +79,13 @@ public class NodeResumeState extends ResumeState {
 			JsonNode serializedInputValue) {
 		return new NodeResumeState(serializedConversation, serializedStorage, nodeName, serializedNodeOutput, usage,
 				serializedInputValue);
+	}
+
+	/**
+	 * Return the name of the last node that completed.
+	 */
+	public String getName() {
+		return this.name;
 	}
 
 	/**

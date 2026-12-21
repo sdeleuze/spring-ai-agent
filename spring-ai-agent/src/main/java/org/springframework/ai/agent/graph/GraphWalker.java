@@ -22,6 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.AttributeKey;
 import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.agent.ParentResumeState;
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.graph.NodeEvent.NodeCompletedEvent;
 import org.springframework.ai.agent.graph.NodeEvent.NodeFailedEvent;
@@ -129,23 +130,23 @@ public class GraphWalker<I, O> {
 		// or isolating theirs restore it when they pick up the resume state
 		var state = context.restoreResumeState(ResumeState.class);
 		if (state != null) {
-			var nodeName = state.getName();
-			currentNode = (Node<Object, Object>) this.graph.requireNode(nodeName);
-			if (state.hasChild()) {
-				ResumeState child = state.getChild();
+			if (state instanceof ParentResumeState parentState) {
+				currentNode = (Node<Object, Object>) this.graph.requireNode(parentState.getChildName());
 				// Jump to that node, which walks a subgraph or runs a subagent, with the
 				// input it was started with, recorded in the child state. As soon as
 				// the subgraph or subagent starts, it picks up the child resume state,
 				// now pending on the context, and teleports again, one nesting level
 				// deeper, until the innermost graph or agent resumes.
-				JsonNode nextInputSerialized = child.getSerializedInputValue();
+				JsonNode nextInputSerialized = parentState.getChild().getSerializedInputValue();
 				currentValue = jsonMapper.treeToValue(nextInputSerialized,
 						jsonMapper.constructType(currentNode.getInputType().getType()));
 				Assert.state(currentValue != null, "reconstructed context input cannot be null");
 				targetIsLeafNode = false;
 			}
 			else {
-				currentValue = jsonMapper.treeToValue(((NodeResumeState) state).getSerializedNodeOutput(),
+				NodeResumeState nodeState = (NodeResumeState) state;
+				currentNode = (Node<Object, Object>) this.graph.requireNode(nodeState.getName());
+				currentValue = jsonMapper.treeToValue(nodeState.getSerializedNodeOutput(),
 						jsonMapper.constructType(currentNode.getOutputType().getType()));
 				Assert.notNull(currentValue, "reconstructed node output cannot be null");
 			}

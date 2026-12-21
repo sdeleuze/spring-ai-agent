@@ -51,6 +51,7 @@ import org.springframework.ai.agent.AttributeKey;
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionContextPropagation;
 import org.springframework.ai.agent.InteractionRequiredException;
+import org.springframework.ai.agent.ParentResumeState;
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
 import org.springframework.ai.agent.RunEvent.RunInterruptedEvent;
@@ -452,9 +453,8 @@ class CheckpointFeatureTests {
 			.actual();
 		assertThat(e.getPath()).isEqualTo("first");
 		assertThat(e.getPayload()).isEqualTo("Approve draft?");
-		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isInstanceOf(NodeResumeState.class)
-			.extracting(ResumeState::getName)
-			.isEqualTo("prepare");
+		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isInstanceOfSatisfying(NodeResumeState.class,
+				state -> assertThat(state.getName()).isEqualTo("prepare"));
 
 		InteractionRequiredException e2 = assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agents.get().resumeResult(e.getRunId(), "approved"))
@@ -1199,8 +1199,8 @@ class CheckpointFeatureTests {
 			.isThrownBy(() -> agents.get().result("Weather in Paris and Lyon?"))
 			.actual();
 		assertThat(e.getPayload()).isEqualTo("Approve getWeather?");
-		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).extracting(ResumeState::getName)
-			.isEqualTo(ChatClientAgent.TURN);
+		// No nested context to resume in: the conversation and storage are enough
+		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isExactlyInstanceOf(ResumeState.class);
 
 		assertThat(agents.get().resumeResult(e.getRunId(), "approved").output()).isEqualTo("Sunny in Paris and Lyon");
 		assertThat(approvals).containsExactly("approved");
@@ -1290,8 +1290,7 @@ class CheckpointFeatureTests {
 		RunIdentification runId = RunIdentification.random();
 		ResumeState leaf = NodeResumeState.forLeaf("prepare", StringNode.valueOf("draft"), List.of(), Map.of(), null,
 				NullNode.instance);
-		checkpointStore.save(runId,
-				ResumeState.forNonLeaf("inner", List.of(), Map.of(), leaf, null, NullNode.instance));
+		checkpointStore.save(runId, new ParentResumeState(List.of(), Map.of(), null, NullNode.instance, "inner", leaf));
 
 		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.resumeResult(runId, "ignored"))
 			.havingRootCause()
@@ -1357,7 +1356,8 @@ class CheckpointFeatureTests {
 
 			@Override
 			public void save(RunIdentification runId, ResumeState snapshot) {
-				saved.add(snapshot.getName());
+				saved.add(snapshot instanceof ParentResumeState parent ? parent.getChildName()
+						: ((NodeResumeState) snapshot).getName());
 				super.save(runId, snapshot);
 			}
 

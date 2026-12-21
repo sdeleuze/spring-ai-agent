@@ -93,10 +93,10 @@ import org.springframework.util.Assert;
 public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 
 	/**
-	 * The name of the step of a client turn, used as {@link ResumeState#getName() resume
-	 * state name}.
+	 * The name of the {@link TurnProgressedEvent#step() step} completed by each tool
+	 * round of a turn.
 	 */
-	public static final String TURN = "turn";
+	public static final String TOOL_ROUND = "tool-round";
 
 	private final ChatClient chatClient;
 
@@ -204,7 +204,7 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 		Prompt toSend = new Prompt(messages, options);
 		// The ModelCallAdvisor appends the input once the first model round completes
 		ModelCallAdvisor modelCallAdvisor = new ModelCallAdvisor(context, inputMessages);
-		CheckpointAdvisor checkpointAdvisor = new CheckpointAdvisor(context, TURN);
+		CheckpointAdvisor checkpointAdvisor = new CheckpointAdvisor(context);
 		ChatClientRequestSpec request = this.chatClient.prompt(toSend)
 			.advisors(advisors -> advisors.param(ExecutionContext.KEY, context)
 				.advisors(this.modelAccessor, modelCallAdvisor, new ToolEventsAdvisor(context), checkpointAdvisor));

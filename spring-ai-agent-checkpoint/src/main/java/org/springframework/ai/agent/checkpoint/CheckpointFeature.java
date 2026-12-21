@@ -26,6 +26,7 @@ import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.Feature;
 import org.springframework.ai.agent.ParallelExecution;
+import org.springframework.ai.agent.ParentResumeState;
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunHook;
 import org.springframework.ai.agent.SelectionPolicy;
@@ -140,8 +141,8 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterc
 			serializedContextInput = serializedInput(context);
 			serializedConversation = context.getConversation().toSerializedForm(context.getJsonMapper());
 			serializedStorage = context.getStorage().toSerializedForm();
-			state = ResumeState.forNonLeaf(parentNodeName, serializedConversation, serializedStorage, state,
-					context.getUsage(), serializedContextInput);
+			state = new ParentResumeState(serializedConversation, serializedStorage, context.getUsage(),
+					serializedContextInput, parentNodeName, state);
 		}
 		this.checkpointStore.save(context.getRunId(), state);
 	}
@@ -149,7 +150,7 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterc
 	@Override
 	public void onTurnProgress(String step, ExecutionContext context) {
 		if (snapshots(context)) {
-			persistSnapshotOfTurnProgress(step, context);
+			persistSnapshotOfTurnProgress(context);
 		}
 	}
 
@@ -170,21 +171,21 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterc
 		return startedRun(context) && context.getAttribute(ParallelExecution.BRANCH) == null;
 	}
 
-	private void persistSnapshotOfTurnProgress(String step, ExecutionContext context) {
+	private void persistSnapshotOfTurnProgress(ExecutionContext context) {
 		List<JsonNode> serializedConversation = context.getConversation().toSerializedForm(context.getJsonMapper());
 		Map<String, JsonNode> serializedStorage = context.getStorage().toSerializedForm();
-		ResumeState state = ResumeState.forLeaf(step, serializedConversation, serializedStorage, context.getUsage(),
+		ResumeState state = new ResumeState(serializedConversation, serializedStorage, context.getUsage(),
 				serializedInput(context));
 		while (context.getParent() != null) {
 			// First, chop ending '/'
-			String parentContextName = context.getPath().substring(0, context.getPath().length() - 1);
-			parentContextName = parentContextName.substring(parentContextName.lastIndexOf('/') + 1);
+			String childName = context.getPath().substring(0, context.getPath().length() - 1);
+			childName = childName.substring(childName.lastIndexOf('/') + 1);
 
 			context = context.getParent();
 			serializedConversation = context.getConversation().toSerializedForm(context.getJsonMapper());
 			serializedStorage = context.getStorage().toSerializedForm();
-			state = ResumeState.forNonLeaf(parentContextName, serializedConversation, serializedStorage, state,
-					context.getUsage(), serializedInput(context));
+			state = new ParentResumeState(serializedConversation, serializedStorage, context.getUsage(),
+					serializedInput(context), childName, state);
 		}
 		this.checkpointStore.save(context.getRunId(), state);
 	}

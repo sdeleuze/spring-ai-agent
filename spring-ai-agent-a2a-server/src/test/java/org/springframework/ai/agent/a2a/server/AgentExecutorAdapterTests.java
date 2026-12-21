@@ -442,7 +442,7 @@ class AgentExecutorAdapterTests {
 				// Some stuff could happen first
 				ctx.getStorage().set(foobar, 33);
 				// This triggers a checkpoint generation
-				ctx.getPipeline().invokeHooks(TurnHook.class, hook -> hook.onTurnProgress(ctx.getPath(), ctx));
+				ctx.getPipeline().invokeHooks(TurnHook.class, hook -> hook.onTurnProgress("question", ctx));
 				throw new InteractionRequiredException(List.of(new TextPart("What's your age again?")), ctx.getRunId(),
 						"");
 			}).resumeBehavior((answer, ctx) -> {
