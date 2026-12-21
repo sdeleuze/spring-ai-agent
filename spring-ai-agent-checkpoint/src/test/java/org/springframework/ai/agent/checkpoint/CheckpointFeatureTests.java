@@ -32,10 +32,12 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import io.spring.streamsource.Source;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.NullNode;
 import tools.jackson.databind.node.StringNode;
 
@@ -59,6 +61,7 @@ import org.springframework.ai.agent.RunEvent.RunStartedEvent;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.SelectionPolicy;
+import org.springframework.ai.agent.TurnHook;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.GraphWalker;
@@ -67,7 +70,6 @@ import org.springframework.ai.agent.graph.NodeEvent.NodeCompletedEvent;
 import org.springframework.ai.agent.graph.NodeEvent.NodeStartedEvent;
 import org.springframework.ai.agent.graph.NodeInterceptor;
 import org.springframework.ai.agent.graph.NodeListener;
-import org.springframework.ai.agent.graph.NodeResumeState;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.graph.builtins.ToolCallLoop;
 import org.springframework.ai.agent.serialization.SerializableStorage;
@@ -453,8 +455,7 @@ class CheckpointFeatureTests {
 			.actual();
 		assertThat(e.getPath()).isEqualTo("first");
 		assertThat(e.getPayload()).isEqualTo("Approve draft?");
-		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isInstanceOfSatisfying(NodeResumeState.class,
-				state -> assertThat(state.getName()).isEqualTo("prepare"));
+		assertThat(completedNode(checkpointStore.getLatestSnapshot(e.getRunId()))).isEqualTo("prepare");
 
 		InteractionRequiredException e2 = assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agents.get().resumeResult(e.getRunId(), "approved"))
@@ -988,12 +989,11 @@ class CheckpointFeatureTests {
 		Agent<String, Forecast> agent = ModelGraphAgent.builder(ToolCallLoop.create(Forecast.class), chatModel)
 			.tools(new WeatherTools())
 			.enable(new CheckpointFeature())
-			.interceptor((NodeInterceptor) (jp, node, input, context) -> {
-				Object output = jp.proceed(node, input, context);
-				if (node.getName().equals("nodeSendToolResult") && fail.getAndSet(false)) {
+			// Invoked after the turn hook of the feature
+			.hook((TurnHook) (step, context) -> {
+				if (step.equals("nodeSendToolResult") && fail.getAndSet(false)) {
 					throw new IllegalStateException("simulated crash");
 				}
-				return output;
 			})
 			.build();
 
@@ -1288,8 +1288,9 @@ class CheckpointFeatureTests {
 			.enable(new CheckpointFeature(checkpointStore))
 			.build();
 		RunIdentification runId = RunIdentification.random();
-		ResumeState leaf = NodeResumeState.forLeaf("prepare", StringNode.valueOf("draft"), List.of(), Map.of(), null,
-				NullNode.instance);
+		Map<String, JsonNode> storage = Map.of(GraphWalker.COMPLETED_NODE_KEY.name(), StringNode.valueOf("prepare"),
+				"spring-ai-completed-node-output", StringNode.valueOf("draft"));
+		ResumeState leaf = new ResumeState(List.of(), storage, null, NullNode.instance);
 		checkpointStore.save(runId, new ParentResumeState(List.of(), Map.of(), null, NullNode.instance, "inner", leaf));
 
 		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.resumeResult(runId, "ignored"))
@@ -1316,8 +1317,8 @@ class CheckpointFeatureTests {
 			// The interrupting node runs again with the output of the node before it, the
 			// agent resuming without the input of the run
 			assertThat(events).map(CheckpointFeatureTests::describe)
-				.containsExactly("RunStarted", "AgentResumed", "NodeStarted approve draft", "NodeCompleted approve yes",
-						"AgentCompleted yes", "RunCompleted yes");
+				.containsExactly("RunStarted", "AgentResumed", "NodeStarted approve draft", "TurnProgressedEvent",
+						"NodeCompleted approve yes", "AgentCompleted yes", "RunCompleted yes");
 			// The run completed, so there is nothing to resume anymore
 			try (AgentRun<String> resumed = agent.resumeRun(run.getRunId(), "yes")) {
 				assertThatExceptionOfType(RunException.class).isThrownBy(resumed::output)
@@ -1350,14 +1351,12 @@ class CheckpointFeatureTests {
 	@Test
 	void noSnapshotIsSavedWithinParallelBranches() {
 		List<String> saved = new CopyOnWriteArrayList<>();
-		// A snapshot saved within a branch would be one more named after the parallel
-		// node
+		// A snapshot saved within a branch would be one more, after a node of a branch
 		CheckpointStore checkpointStore = new InMemoryCheckpointStore() {
 
 			@Override
 			public void save(RunIdentification runId, ResumeState snapshot) {
-				saved.add(snapshot instanceof ParentResumeState parent ? parent.getChildName()
-						: ((NodeResumeState) snapshot).getName());
+				saved.add(completedNode(snapshot));
 				super.save(runId, snapshot);
 			}
 
@@ -1572,6 +1571,18 @@ class CheckpointFeatureTests {
 			}
 
 		};
+	}
+
+	/**
+	 * Return the name of the last node completed by the innermost graph of the snapshot.
+	 */
+	private static String completedNode(@Nullable ResumeState snapshot) {
+		assertThat(snapshot).isNotNull();
+		ResumeState leaf = snapshot;
+		while (leaf instanceof ParentResumeState parent) {
+			leaf = parent.getChild();
+		}
+		return leaf.getSerializedStorage().get(GraphWalker.COMPLETED_NODE_KEY.name()).asString();
 	}
 
 	private static Node<Integer, Integer> step(String name, IntUnaryOperator f) {

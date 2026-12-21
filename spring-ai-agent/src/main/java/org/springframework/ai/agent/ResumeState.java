@@ -29,7 +29,6 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
-import org.springframework.ai.agent.graph.NodeResumeState;
 import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.metadata.Usage;
 
@@ -42,9 +41,8 @@ import org.springframework.ai.chat.metadata.Usage;
  * {@link #getUsage() usage} of the context at that level. When the turn was checkpointed
  * while that level ran a subagent or a subgraph, it is a {@link ParentResumeState}, which
  * also holds the state of the next nesting level. The conversation and storage of the
- * innermost level are enough for its agent to resume its turn, see {@link TurnHook}.
- * Specific agent implementations can extend it to capture more state, like the output of
- * a graph node.
+ * innermost level are enough for its agent to resume its turn, see {@link TurnHook}, like
+ * a graph its last completed node.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
@@ -52,8 +50,8 @@ import org.springframework.ai.chat.metadata.Usage;
  * @see ExecutionContext#restoreResumeState(Class)
  */
 @JsonTypeInfo(use = Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
-@JsonSubTypes({ @Type(value = ResumeState.class, name = "rs"), @Type(value = ParentResumeState.class, name = "parent"),
-		@Type(value = NodeResumeState.class, name = "graph") })
+@JsonSubTypes({ @Type(value = ResumeState.class, name = "rs"),
+		@Type(value = ParentResumeState.class, name = "parent") })
 public class ResumeState {
 
 	/**

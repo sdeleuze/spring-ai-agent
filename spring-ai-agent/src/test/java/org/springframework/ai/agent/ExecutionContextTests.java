@@ -32,7 +32,6 @@ import tools.jackson.databind.node.NullNode;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.NodeInterceptor;
-import org.springframework.ai.agent.graph.NodeResumeState;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.model.ModelCallInterceptor;
 import org.springframework.ai.agent.serialization.SerializableStorage;
@@ -226,12 +225,12 @@ class ExecutionContextTests {
 	@Test
 	void restoreResumeStateOfAnotherType() {
 		ExecutionContext context = TestContexts.root(new RunIdentification("s-1", "r-1"));
-		assertThat(context.restoreResumeState(NodeResumeState.class)).isNull();
+		assertThat(context.restoreResumeState(OtherResumeState.class)).isNull();
 		context.setResumeState(new ResumeState(List.of(), Map.of(), null, NullNode.instance));
 
-		assertThatIllegalStateException().isThrownBy(() -> context.restoreResumeState(NodeResumeState.class))
+		assertThatIllegalStateException().isThrownBy(() -> context.restoreResumeState(OtherResumeState.class))
 			.withMessageStartingWith("The resume state of the context at path '' of run")
-			.withMessageContaining("is a ResumeState, not a NodeResumeState");
+			.withMessageContaining("is a ResumeState, not a OtherResumeState");
 	}
 
 	@Test
@@ -358,7 +357,11 @@ class ExecutionContextTests {
 
 		agent.result("go");
 
-		assertThat(reported).containsExactly("hook half", "event half");
+		// Reported by the node, then by the walker once the node completes, the events
+		// being received asynchronously
+		assertThat(reported).startsWith("hook half")
+			.endsWith("event progress")
+			.containsExactlyInAnyOrder("hook half", "event half", "hook progress", "event progress");
 	}
 
 	@Test
@@ -450,6 +453,14 @@ class ExecutionContextTests {
 		 */
 		Actor delegate(String agent) {
 			return new Actor(agent + " for " + this.name);
+		}
+
+	}
+
+	static class OtherResumeState extends ResumeState {
+
+		OtherResumeState() {
+			super(List.of(), Map.of(), null, NullNode.instance);
 		}
 
 	}

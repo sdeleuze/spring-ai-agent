@@ -34,7 +34,7 @@ package org.springframework.ai.agent;
  * @author Eric Bottard
  * @author Christian Tzolov
  * @param path the path of the context of the agent running the turn
- * @param step the name of the completed step, like
+ * @param step the name of the completed step, like the name of a graph node or
  * {@link org.springframework.ai.agent.chatclient.ChatClientAgent#TOOL_ROUND}
  */
 public record TurnProgressedEvent(String path, String step) implements AgentEvent {
