@@ -316,6 +316,26 @@ public class ExecutionContext {
 		}
 	}
 
+	/**
+	 * Report that a step of the turn of the agent of this context completed, reaching a
+	 * point the turn can be resumed from, once its conversation and storage are updated:
+	 * invoke the {@link TurnHook turn hooks}, then publish a {@link TurnProgressedEvent}.
+	 * @param step the name of the completed step, see {@link TurnProgressedEvent#step()}
+	 * @throws RunException wrapping the {@link InteractionRequiredException} thrown by a
+	 * hook, which does not interrupt the run
+	 */
+	public void reportTurnProgress(String step) {
+		this.pipeline.invokeHooks(TurnHook.class, hook -> {
+			try {
+				hook.onTurnProgress(step, this);
+			}
+			catch (InteractionRequiredException ex) {
+				throw new RunException(this.runId, ex);
+			}
+		});
+		this.pipeline.publish(new TurnProgressedEvent(this.path, step));
+	}
+
 	private static @Nullable Long sum(@Nullable Long tokens, @Nullable Long added) {
 		if (tokens == null) {
 			return added;

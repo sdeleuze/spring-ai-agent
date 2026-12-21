@@ -68,7 +68,6 @@ import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
-import org.springframework.ai.agent.TurnHook;
 import org.springframework.ai.agent.TurnProgressedEvent;
 import org.springframework.ai.agent.a2a.client.A2AClientEvent.A2AMessageEvent;
 import org.springframework.ai.agent.a2a.client.A2AClientEvent.A2ATaskEvent;
@@ -450,8 +449,8 @@ public class A2ANativeRemoteAgent extends AbstractAgent<List<Part<?>>, List<Arti
 
 		private void reportInteractionRequired(Task task, String step) {
 			this.context.getStorage().set(TASK_ID, task.id());
-			// This triggers a checkpoint generation
-			this.context.getPipeline().invokeHooks(TurnHook.class, hook -> hook.onTurnProgress(step, this.context));
+			// Checkpointed, to resume the task with the answer
+			this.context.reportTurnProgress(step);
 			this.response.completeExceptionally(new InteractionRequiredException(
 					concatenatedTextOf(task.status().message()), this.context.getRunId(), this.context.getPath()));
 		}

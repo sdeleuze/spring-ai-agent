@@ -26,6 +26,7 @@ The terms are aligned with the [turn status](https://spring-ai-community.github.
   A subagent runs a turn nested in the one of its parent.
 - **Tool round**: a tool call request of the model and the results of its tool calls.
 - **Step**: a part of a turn ending at a point the turn can be resumed from, like a completed graph node, a completed tool round of a `ChatClientAgent`, or an A2A task asking for input.
+  Agents report the end of each step with `ExecutionContext#reportTurnProgress(step)`, which invokes the `TurnHook`s, like the one of the `CheckpointFeature` saving a checkpoint, then publishes a `TurnProgressedEvent`.
   The conversation and storage of the context are then enough to resume the turn: the name of a step, like `tool-round`, only tells hooks and listeners what completed, and is not unique.
 - **Resume state**: a checkpoint, the chain of the states of the nested contexts of the run, from the root one to the innermost one, see `ResumeState`.
   Each level but the innermost one names the nested context its child resumes in, like the graph node running a subagent.
@@ -423,7 +424,7 @@ Each listener interface routes the events of its concern to its methods with `in
 | --- | --- | --- | --- | --- |
 | `RunStartedEvent`, `RunCompletedEvent`, `RunFailedEvent`, `RunInterruptedEvent` | By the top-level agent only, when the run starts or resumes, and when it ends | `RunListener` | `RunHook` | |
 | `AgentStartedEvent`, `AgentResumedEvent`, `AgentCompletedEvent`, `AgentFailedEvent`, `AgentInterruptedEvent` | By every agent, the top-level one and subagents, around its invocation | `AgentLifecycleListener` | `AgentLifecycleHook` | |
-| `TurnProgressedEvent` | When a `ChatClientAgent` completes a round of its tool loop | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
+| `TurnProgressedEvent` | When a `ChatClientAgent` completes a round of its tool loop, or when the task of an `A2ANativeRemoteAgent` asks for input or authentication | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
 | `NodeStartedEvent`, `NodeCompletedEvent`, `NodeFailedEvent` | Around each node execution | `NodeListener` | | `NodeInterceptor` |
 | `ModelCallStartedEvent`, `ModelCallCompletedEvent`, `ModelCallFailedEvent` | Around each model call | `ModelListener` | | `ModelCallInterceptor` |
 | `ModelFrameEvent` | For each content frame of a model response: its deltas with model streaming, then its complete frames | `ModelListener` | | |
@@ -446,7 +447,7 @@ They are named `on` + the event published right after them, while `before`/`afte
   A subgraph is part of the same agent, so its nested context invokes no `AgentLifecycleHook`.
 - **Exactly one terminal callback** is invoked on each hook whose start callback returned normally, so a hook releasing what it set up must do it in all three.
   A hook whose start callback throws must clean up itself.
-- **`TurnHook#onTurnProgress(step, context)`** is invoked by the `CheckpointAdvisor` of a `ChatClientAgent` after each round of its tool loop, before the `TurnProgressedEvent`, at any nesting level.
+- **`TurnHook#onTurnProgress(step, context)`** is invoked at the end of each [step](#vocabulary) of a turn, before the `TurnProgressedEvent`, at any nesting level, see `ExecutionContext#reportTurnProgress(step)`.
 
 ### Lifecycles
 
