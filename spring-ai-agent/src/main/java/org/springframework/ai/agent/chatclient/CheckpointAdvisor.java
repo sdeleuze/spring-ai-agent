@@ -22,11 +22,6 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.ai.agent.ExecutionContext;
-import org.springframework.ai.agent.ExecutionPipeline;
-import org.springframework.ai.agent.InteractionRequiredException;
-import org.springframework.ai.agent.RunException;
-import org.springframework.ai.agent.TurnHook;
-import org.springframework.ai.agent.TurnProgressedEvent;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
@@ -125,20 +120,7 @@ class CheckpointAdvisor implements CallAdvisor {
 
 	private void appendRound(List<Message> round) {
 		this.context.getConversation().appendMessages(this.context, round);
-		reportTurnProgress(this.context.getPath());
-	}
-
-	private void reportTurnProgress(String path) {
-		ExecutionPipeline pipeline = this.context.getPipeline();
-		pipeline.invokeHooks(TurnHook.class, hook -> {
-			try {
-				hook.onTurnProgress(ChatClientAgent.TOOL_ROUND, this.context);
-			}
-			catch (InteractionRequiredException ex) {
-				throw new RunException(this.context.getRunId(), ex);
-			}
-		});
-		pipeline.publish(new TurnProgressedEvent(path, ChatClientAgent.TOOL_ROUND));
+		this.context.reportTurnProgress(ChatClientAgent.TOOL_ROUND);
 	}
 
 	@Override
