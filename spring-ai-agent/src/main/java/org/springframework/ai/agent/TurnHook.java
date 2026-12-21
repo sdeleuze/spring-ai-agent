@@ -14,16 +14,11 @@
  * limitations under the License.
  */
 
-package org.springframework.ai.agent.chatclient;
-
-import org.springframework.ai.agent.AgentHook;
-import org.springframework.ai.agent.ExecutionContext;
-import org.springframework.ai.agent.InteractionRequiredException;
-import org.springframework.ai.agent.ResumeState;
-import org.springframework.ai.agent.RunException;
+package org.springframework.ai.agent;
 
 /**
- * Hook for checkpointing completed tool rounds of a {@link ChatClientAgent}.
+ * Hook for checkpointing completed tool rounds of a
+ * {@link org.springframework.ai.agent.chatclient.ChatClientAgent}.
  *
  * <p>
  * Invoked at any nesting level after the conversation is updated and before

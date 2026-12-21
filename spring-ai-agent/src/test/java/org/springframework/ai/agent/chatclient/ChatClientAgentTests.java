@@ -47,6 +47,8 @@ import org.springframework.ai.agent.RunEvent.RunStartedEvent;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.RunListener;
+import org.springframework.ai.agent.TurnHook;
+import org.springframework.ai.agent.TurnProgressedEvent;
 import org.springframework.ai.agent.WeatherTools;
 import org.springframework.ai.agent.conversation.ConversationEvent.MessageEvent;
 import org.springframework.ai.agent.conversation.ConversationInterceptor;

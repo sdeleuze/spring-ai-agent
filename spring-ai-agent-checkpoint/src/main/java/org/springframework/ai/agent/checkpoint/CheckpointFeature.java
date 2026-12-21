@@ -29,7 +29,7 @@ import org.springframework.ai.agent.ParallelExecution;
 import org.springframework.ai.agent.ResumeState;
 import org.springframework.ai.agent.RunHook;
 import org.springframework.ai.agent.SelectionPolicy;
-import org.springframework.ai.agent.chatclient.TurnHook;
+import org.springframework.ai.agent.TurnHook;
 import org.springframework.ai.agent.graph.NodeInterceptor;
 import org.springframework.ai.agent.graph.NodeResumeState;
 import org.springframework.ai.graph.Node;
@@ -62,7 +62,7 @@ import org.springframework.util.Assert;
  * @author Sebastien Deleuze
  * @author Christian Tzolov
  * @see org.springframework.ai.agent.graph.NodeInterceptor
- * @see org.springframework.ai.agent.chatclient.TurnHook
+ * @see TurnHook
  */
 public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterceptor {
 

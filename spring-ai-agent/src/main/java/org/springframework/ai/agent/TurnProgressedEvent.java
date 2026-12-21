@@ -14,18 +14,14 @@
  * limitations under the License.
  */
 
-package org.springframework.ai.agent.chatclient;
-
-import org.springframework.ai.agent.AgentEvent;
-import org.springframework.ai.agent.AgentListener;
-import org.springframework.ai.agent.ExecutionContext;
-import org.springframework.ai.agent.ResumeState;
+package org.springframework.ai.agent;
 
 /**
- * Published when a {@link ChatClientAgent} completes a round of its tool loop, once the
- * {@link TurnHook turn hooks} succeeded. The {@link ExecutionContext#getConversation()
- * conversation} and {@link ExecutionContext#getStorage() storage} of the context the
- * event is published from are enough to resume the turn, see {@link ResumeState}.
+ * Published when a {@link org.springframework.ai.agent.chatclient.ChatClientAgent}
+ * completes a round of its tool loop, once the {@link TurnHook turn hooks} succeeded. The
+ * {@link ExecutionContext#getConversation() conversation} and
+ * {@link ExecutionContext#getStorage() storage} of the context the event is published
+ * from are enough to resume the turn, see {@link ResumeState}.
  * <p>
  * Having no listener interface of its own, it is received by the {@link AgentListener}s
  * of its type.

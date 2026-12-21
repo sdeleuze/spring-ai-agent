@@ -32,7 +32,7 @@ package org.springframework.ai.agent;
  * @author Christian Tzolov
  * @see RunHook
  * @see AgentLifecycleHook
- * @see org.springframework.ai.agent.chatclient.TurnHook
+ * @see TurnHook
  * @see AgentInterceptor
  * @see AgentListener
  */
