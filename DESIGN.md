@@ -103,6 +103,7 @@ An `AgentLifecycleEvent` carries the path of the context of its agent, so its pa
   Other exceptions, like a tool name unknown to the agent, fail the call.
 - The model is called through a `ModelAccessor`: `SimpleModelAccessor` wraps a `ChatModel`, and a custom one can switch models per call.
 - `callModel(List<Message>, ChatOptions)` calls the model with messages and optional options built by the caller, through the interceptors of the run, publishing its events and adding its usage, without the instructions, options and tools of the context, and leaves the conversation unchanged.
+  A `ChatClientAgent` runs on a `ModelExecutionContext` too, without instructions nor tools, whose prompts are built by the advisors of its client, so both agents share the same model calls, while `ExecutionContext` stays free of model concerns for the agents that do not call a model, like A2A ones.
 
 ## Graphs
 
@@ -418,7 +419,7 @@ Each listener interface routes the events of its concern to its methods with `in
 
 ### Hooks
 
-Hooks get the `ExecutionContext`, which they can change, like setting an attribute or restoring a resume state, and run inline on the agent thread, or on the thread of a [parallel branch](#parallel-execution), except in the later rounds of a `ChatClientAgent` with model streaming (see [Reactor](#known-limitations)): an exception thrown by a hook fails the run.
+Hooks get the `ExecutionContext`, which they can change, like setting an attribute or restoring a resume state, and run inline on the agent thread, or on the thread of a [parallel branch](#parallel-execution): an exception thrown by a hook fails the run.
 They are named `on` + the event published right after them, while `before`/`after`/`around` is reserved for interceptors.
 
 | Scope | Hooks | Listeners |
@@ -542,7 +543,9 @@ Deltas are a preview, not taken back if the call fails.
 `ChatModelFrame` and `ChatModelFrames`, in the `spring-ai-chat-model-frame` module, do not depend on the agents.
 
 `ExecutionContext#isModelStreaming()` tells an agent whether to call or stream the model, the same for every context of the run, subagents included.
-A `ChatClientAgent` with model streaming streams through `ChatClient#stream`: its `ModelEventsAdvisor` publishes the frames of each model round of the client's tool loop.
+A `ChatClientAgent` always calls its client, never streams it: in place of the last advisor of the client, its `ModelCallAdvisor` calls the model of the client with `ModelExecutionContext#callModel(List<Message>, ChatOptions)`, like a `ModelExecutionContext` does, streaming it and publishing its frames with model streaming.
+Since a `ChatClient` gives no access to its model, a `ClientModelAccessor`, the first advisor of each turn, calls it with the two advisors ending the chain of the client, `ChatModelCallAdvisor` and `ChatModelStreamAdvisor`.
+So the tool loop of the client runs on the agent thread, and advisors only implementing `StreamAdvisor` do not apply, which the first turn of the agent logs as a warning.
 
 ## Attributes
 
@@ -571,5 +574,5 @@ Setting an attribute twice on the same context fails, except that the factory of
 
 - **Parallel branches.** `ThreadLocal`s, like the ones of tracing or logging, are not propagated to their threads.
 - **Agents as tools.** The context of a subagent exposed as a tool is named after the tool, which is not unique when the model calls it more than once in a run, so resuming from a checkpoint taken inside it fails.
-- **Reactor.** Model streaming currently adapts a Reactor `Flux` to a `Source`, and a `ChatClientAgent` with model streaming runs its tools and later model rounds, with their hooks and interceptors, on Reactor's `boundedElastic` threads, without the `ThreadLocal`s of the agent thread.
+- **Reactor.** Model streaming currently adapts the Reactor `Flux` of `ChatModel#stream` to a `Source`, consumed on the agent thread.
   The target is to replace this Reactor-based infrastructure with a pure `Source` one in Spring AI 3.0.
