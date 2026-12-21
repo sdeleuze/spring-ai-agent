@@ -149,7 +149,7 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterc
 	@Override
 	public void onTurnProgress(String step, ExecutionContext context) {
 		if (snapshots(context)) {
-			persistSnapshotOfTurnProgress(step, context);
+			persistSnapshotOfTurnProgress(context);
 		}
 	}
 
@@ -170,10 +170,10 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook, NodeInterc
 		return startedRun(context) && context.getAttribute(ParallelExecution.BRANCH) == null;
 	}
 
-	private void persistSnapshotOfTurnProgress(String step, ExecutionContext context) {
+	private void persistSnapshotOfTurnProgress(ExecutionContext context) {
 		List<JsonNode> serializedConversation = context.getConversation().toSerializedForm(context.getJsonMapper());
 		Map<String, JsonNode> serializedStorage = context.getStorage().toSerializedForm();
-		ResumeState state = ResumeState.forLeaf(step, serializedConversation, serializedStorage, context.getUsage(),
+		ResumeState state = ResumeState.forLeaf(serializedConversation, serializedStorage, context.getUsage(),
 				serializedInput(context));
 		while (context.getParent() != null) {
 			// First, chop ending '/'

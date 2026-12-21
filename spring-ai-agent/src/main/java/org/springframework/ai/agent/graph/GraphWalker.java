@@ -130,6 +130,7 @@ public class GraphWalker<I, O> {
 		var state = context.restoreResumeState(ResumeState.class);
 		if (state != null) {
 			var nodeName = state.getName();
+			Assert.state(nodeName != null, "The resume state of a graph must name a node");
 			currentNode = (Node<Object, Object>) this.graph.requireNode(nodeName);
 			if (state.hasChild()) {
 				ResumeState child = state.getChild();

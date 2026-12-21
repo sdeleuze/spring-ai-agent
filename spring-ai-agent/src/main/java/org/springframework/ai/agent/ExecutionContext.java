@@ -489,8 +489,8 @@ public class ExecutionContext {
 	 * The {@link ResumeState#getChild() child state}, the one of the next nesting level,
 	 * becomes the pending state, transferred to the next nested context, of a subgraph or
 	 * of a subagent. This allows agents to resume at any nesting depth.
-	 * @return the consumed resume state, giving the {@link ResumeState#getName() step} to
-	 * resume, or {@code null} if there is no pending resume state
+	 * @return the consumed resume state, giving the {@link ResumeState#getName() nested
+	 * context} to resume in, or {@code null} if there is no pending resume state
 	 * @throws IllegalStateException if the pending resume state is not of the given type
 	 */
 	public <S extends ResumeState> @Nullable S restoreResumeState(Class<S> type) {

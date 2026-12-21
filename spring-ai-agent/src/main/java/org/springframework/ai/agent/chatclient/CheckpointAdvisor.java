@@ -61,8 +61,6 @@ class CheckpointAdvisor implements CallAdvisor {
 
 	private final ExecutionContext context;
 
-	private final String step;
-
 	private int previousSize = -1;
 
 	/**
@@ -70,9 +68,8 @@ class CheckpointAdvisor implements CallAdvisor {
 	 */
 	private @Nullable AssistantMessage toolCallRequest;
 
-	CheckpointAdvisor(ExecutionContext context, String step) {
+	CheckpointAdvisor(ExecutionContext context) {
 		this.context = context;
-		this.step = step;
 	}
 
 	@Override
@@ -135,13 +132,13 @@ class CheckpointAdvisor implements CallAdvisor {
 		ExecutionPipeline pipeline = this.context.getPipeline();
 		pipeline.invokeHooks(TurnHook.class, hook -> {
 			try {
-				hook.onTurnProgress(this.step, this.context);
+				hook.onTurnProgress(ChatClientAgent.TOOL_ROUND, this.context);
 			}
 			catch (InteractionRequiredException ex) {
 				throw new RunException(this.context.getRunId(), ex);
 			}
 		});
-		pipeline.publish(new TurnProgressedEvent(path, this.step));
+		pipeline.publish(new TurnProgressedEvent(path, ChatClientAgent.TOOL_ROUND));
 	}
 
 	@Override

@@ -17,12 +17,13 @@
 package org.springframework.ai.agent;
 
 /**
- * Hook for checkpointing completed tool rounds of a
+ * Hook for checkpointing the turn of an agent at the end of each of its steps, the points
+ * it can be resumed from, like a completed tool round of a
  * {@link org.springframework.ai.agent.chatclient.ChatClientAgent}.
  *
  * <p>
- * Invoked at any nesting level after the conversation is updated and before
- * {@link TurnProgressedEvent} is published. Hook failures prevent publication;
+ * Invoked at any nesting level after the conversation and the storage are updated and
+ * before {@link TurnProgressedEvent} is published. Hook failures prevent publication;
  * {@link InteractionRequiredException} is wrapped in {@link RunException}.
  *
  * @author Sebastien Deleuze
@@ -33,10 +34,9 @@ package org.springframework.ai.agent;
 public interface TurnHook extends AgentHook {
 
 	/**
-	 * Called when a turn progresses.
-	 * @param step the name of the {@link ResumeState#getName() step} to resume, appended
-	 * to the path of the context
-	 * @param context the context of the agent running the step, whose
+	 * Called when a step of a turn completes.
+	 * @param step the name of the completed step, see {@link TurnProgressedEvent#step()}
+	 * @param context the context of the agent running the turn, whose
 	 * {@link ExecutionContext#getConversation() conversation} and
 	 * {@link ExecutionContext#getStorage() storage} are enough to resume the turn
 	 */

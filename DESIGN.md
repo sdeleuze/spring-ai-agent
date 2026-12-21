@@ -17,6 +17,19 @@
 - **Integrates any agent.** `Agent<I, O>` can expose an existing `ChatClient`, see [Integration with `ChatClient`](#integration-with-chatclient), or external and remote agents, for example through [A2A](#a2a).
 - **A virtual thread-friendly programming model**, for both synchronous and asynchronous runs, while providing Java 17 compatibility if needed.
 
+## Vocabulary
+
+The terms are aligned with the [turn status](https://spring-ai-community.github.io/spring-ai-session-extensions/latest-snapshot/turn/turn-status/) of Spring AI Session Extensions.
+
+- **Run**: the work of an agent for one input, identified by a `RunIdentification` across its attempts, the first one and the resumed ones, see `AgentRun`.
+- **Turn**: what one attempt of an agent does, from its input to its output, like from a user message to the last answer of the model, with every tool call in between.
+  A subagent runs a turn nested in the one of its parent.
+- **Tool round**: a tool call request of the model and the results of its tool calls.
+- **Step**: a part of a turn ending at a point the turn can be resumed from, like a completed graph node, a completed tool round of a `ChatClientAgent`, or an A2A task asking for input.
+  The conversation and storage of the context are then enough to resume the turn: the name of a step, like `tool-round`, only tells hooks and listeners what completed, and is not unique.
+- **Resume state**: a checkpoint, the chain of the states of the nested contexts of the run, from the root one to the innermost one, see `ResumeState`.
+  Each level but the innermost one names the nested context its child resumes in, like the graph node running a subagent.
+
 ## Agents
 
 `Agent<I, O>` is the entry point of the framework:

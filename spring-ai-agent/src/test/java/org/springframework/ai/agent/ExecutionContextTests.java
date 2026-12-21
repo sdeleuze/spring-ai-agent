@@ -225,7 +225,7 @@ class ExecutionContextTests {
 	void restoreResumeStateOfAnotherType() {
 		ExecutionContext context = TestContexts.root(new RunIdentification("s-1", "r-1"));
 		assertThat(context.restoreResumeState(NodeResumeState.class)).isNull();
-		context.setResumeState(ResumeState.forLeaf("step", List.of(), Map.of(), null));
+		context.setResumeState(ResumeState.forLeaf(List.of(), Map.of(), null));
 
 		assertThatIllegalStateException().isThrownBy(() -> context.restoreResumeState(NodeResumeState.class))
 			.withMessageStartingWith("The resume state of the context at path '' of run")

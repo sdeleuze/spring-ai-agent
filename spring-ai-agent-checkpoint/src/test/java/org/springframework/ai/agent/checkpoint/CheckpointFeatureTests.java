@@ -1133,8 +1133,8 @@ class CheckpointFeatureTests {
 			.isThrownBy(() -> agents.get().result("Weather in Paris and Lyon?"))
 			.actual();
 		assertThat(e.getPayload()).isEqualTo("Approve getWeather?");
-		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).extracting(ResumeState::getName)
-			.isEqualTo(ChatClientAgent.TURN);
+		// The innermost level has no name: its conversation and storage are enough
+		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).extracting(ResumeState::getName).isNull();
 
 		assertThat(agents.get().resumeResult(e.getRunId(), "approved").output()).isEqualTo("Sunny in Paris and Lyon");
 		assertThat(approvals).containsExactly("approved");
