@@ -129,7 +129,7 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 		return AgentLifecycle.nested(this.pipeline, propagation, agentPipeline -> {
 			ExecutionContext context = createNestedContext(parentContext, agentPipeline, name, propagation);
 			context.setAttributes(this.attributes);
-			context.setInputValue(input);
+			context.setInputValue(input, this.inputType);
 			return context;
 		}, input, context -> executeOrResume(input, context));
 	}
@@ -232,7 +232,7 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 				context.setResumeValue(value);
 			}
 			context.setAttributes(this.attributes);
-			context.setInputValue(input);
+			context.setInputValue(input, this.inputType);
 		}, context -> executeOrResume(input, context));
 	}
 

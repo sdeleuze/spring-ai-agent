@@ -199,6 +199,43 @@ class CheckpointFeatureTests {
 	}
 
 	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void resumesInsideANestedGraphWithAPolymorphicGenericInput(boolean subAgent) {
+		AtomicBoolean fail = new AtomicBoolean(true);
+		var messagesType = new ParameterizedTypeReference<List<Message>>() {
+		};
+		Node<String, List<Message>> ask = AgentNodes.builder("ask")
+			.inputType(String.class)
+			.outputType(messagesType)
+			.action((city, ctx) -> List.of(new UserMessage("Weather in " + city + "?"), new AssistantMessage("Sunny")))
+			.build();
+		Node<List<Message>, Integer> count = AgentNodes.builder("count")
+			.inputType(messagesType)
+			.outputType(Integer.class)
+			.action((messages, ctx) -> messages.size())
+			.build();
+		Node<Integer, Integer> flaky = step("flaky", n -> {
+			if (fail.getAndSet(false)) {
+				throw new IllegalStateException("simulated failure");
+			}
+			return n;
+		});
+		Graph<List<Message>, Integer> innerGraph = Graph.sequence(count).then(flaky).build();
+		Node<List<Message>, Integer> inner = subAgent
+				? AgentNodes.subAgent("inner", GraphAgent.builder(innerGraph).build())
+				: AgentNodes.subgraph("inner", innerGraph);
+		Agent<String, Integer> agent = GraphAgent.builder(Graph.sequence(ask).then(inner).build())
+			.enable(new CheckpointFeature())
+			.build();
+
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("Paris").output())
+			.withMessageContaining("simulated failure")
+			.actual();
+
+		assertThat(agent.result("Paris", e.getRunId()).output()).isEqualTo(2);
+	}
+
+	@ParameterizedTest
 	@ValueSource(strings = { "memory", "file" })
 	void usageOfAResumedRunIsRestored(String kind, @TempDir File dir) {
 		CheckpointStore checkpointStore = (kind.equals("file") ? new FileCheckpointStore(dir)

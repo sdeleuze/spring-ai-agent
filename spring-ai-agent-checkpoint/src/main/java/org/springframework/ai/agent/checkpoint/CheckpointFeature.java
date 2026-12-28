@@ -144,7 +144,7 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook {
 		List<JsonNode> serializedConversation = context.getConversation().toSerializedForm(context.getJsonMapper());
 		Map<String, JsonNode> serializedStorage = context.getStorage().toSerializedForm();
 		ResumeState state = new ResumeState(serializedConversation, serializedStorage, context.getUsage(),
-				serializedInput(context));
+				context.getSerializedInputValue());
 		while (context.getParent() != null) {
 			// First, chop ending '/'
 			String childName = context.getPath().substring(0, context.getPath().length() - 1);
@@ -154,14 +154,9 @@ public class CheckpointFeature implements Feature, RunHook, TurnHook {
 			serializedConversation = context.getConversation().toSerializedForm(context.getJsonMapper());
 			serializedStorage = context.getStorage().toSerializedForm();
 			state = new ParentResumeState(serializedConversation, serializedStorage, context.getUsage(),
-					serializedInput(context), childName, state);
+					context.getSerializedInputValue(), childName, state);
 		}
 		this.checkpointStore.save(context.getRunId(), state);
-	}
-
-	private static JsonNode serializedInput(ExecutionContext context) {
-		Object input = context.getInputValue();
-		return input != null ? context.getJsonMapper().valueToTree(input) : context.getJsonMapper().nullNode();
 	}
 
 }

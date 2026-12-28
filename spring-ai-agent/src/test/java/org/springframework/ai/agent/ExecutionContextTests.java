@@ -37,6 +37,8 @@ import org.springframework.ai.agent.model.ModelCallInterceptor;
 import org.springframework.ai.agent.serialization.SerializableStorage;
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 import org.springframework.core.ParameterizedTypeReference;
@@ -44,6 +46,7 @@ import org.springframework.util.Assert;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -256,6 +259,25 @@ class ExecutionContextTests {
 		// for a given run, anywhere in the EC tree
 		assertThatThrownBy(() -> nested.setResumeValue("of the subagent")).isInstanceOf(IllegalStateException.class)
 			.hasMessage("there is already a pending resumeValue");
+	}
+
+	@Test
+	void serializedInputValue() {
+		ExecutionContext context = TestContexts.root();
+		assertThat(context.getSerializedInputValue().isNull()).isTrue();
+
+		context.setInputValue(List.of(new UserMessage("Hello")), new ParameterizedTypeReference<List<Message>>() {
+		});
+		assertThat(context.getSerializedInputValue().at("/0/type").asString()).isEqualTo("user");
+
+		context.setInputValue(null, ParameterizedTypeReference.forType(String.class));
+		assertThat(context.getSerializedInputValue().isNull()).isTrue();
+	}
+
+	@Test
+	void inputValueRequiresAType() {
+		assertThatIllegalArgumentException().isThrownBy(() -> TestContexts.root().setInputValue("Hello", null))
+			.withMessage("inputType must not be null");
 	}
 
 	@Test

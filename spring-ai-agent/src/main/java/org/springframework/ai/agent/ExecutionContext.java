@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.conversation.Conversation;
@@ -107,6 +108,8 @@ public class ExecutionContext {
 	private @Nullable Object resumeValue;
 
 	private @Nullable Object inputValue;
+
+	private @Nullable ParameterizedTypeReference<?> inputType;
 
 	/**
 	 * Constructor for root contexts.
@@ -366,8 +369,8 @@ public class ExecutionContext {
 	}
 
 	/**
-	 * Return the mapper used to serialize the conversation, the storage and the outputs
-	 * of graph nodes to {@link tools.jackson.databind.JsonNode JSON nodes}, with the
+	 * Return the mapper used to serialize the input, the conversation, the storage and
+	 * the outputs of graph nodes to {@link JsonNode JSON nodes}, with the
 	 * {@link MessageModule} registered.
 	 */
 	public JsonMapper getJsonMapper() {
@@ -478,10 +481,27 @@ public class ExecutionContext {
 	}
 
 	/**
-	 * Set the input this context was started with, right after creating it.
+	 * Return the JSON representation of the {@link #getInputValue() input} of this
+	 * context, a JSON {@code null} if not set.
+	 * @see ResumeState#getSerializedInputValue()
 	 */
-	public void setInputValue(@Nullable Object inputValue) {
+	public JsonNode getSerializedInputValue() {
+		if (this.inputValue == null || this.inputType == null) {
+			return getJsonMapper().nullNode();
+		}
+		return this.storage.toSerializedForm(this.inputValue, this.inputType);
+	}
+
+	/**
+	 * Set the input this context was started with, right after creating it.
+	 * @param inputValue the input, or {@code null} if none
+	 * @param inputType the input type of the agent or subgraph this context belongs to,
+	 * which the input is deserialized with when resuming
+	 */
+	public <I> void setInputValue(@Nullable I inputValue, ParameterizedTypeReference<I> inputType) {
+		Assert.notNull(inputType, "inputType must not be null");
 		this.inputValue = inputValue;
+		this.inputType = inputType;
 	}
 
 	/**

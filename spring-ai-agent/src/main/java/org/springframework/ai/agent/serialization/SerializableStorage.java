@@ -151,7 +151,8 @@ public class SerializableStorage {
 	}
 
 	/**
-	 * Return the JSON representation of a value.
+	 * Return the JSON representation of a value which is not in this storage, serialized
+	 * like the ones it contains.
 	 * <p>
 	 * The declared type lets the elements of a generic value, like a
 	 * {@code List<Message>}, keep their polymorphic type ids, which type erasure would
@@ -160,7 +161,7 @@ public class SerializableStorage {
 	 * @param value the value to serialize
 	 * @param declaredType the type the value is deserialized with
 	 */
-	private JsonNode toSerializedForm(Object value, ParameterizedTypeReference<?> declaredType) {
+	public JsonNode toSerializedForm(Object value, ParameterizedTypeReference<?> declaredType) {
 		JavaType type = this.jsonMapper.constructType(declaredType.getType());
 		if (!type.getRawClass().isInstance(value)) {
 			// Like an Integer declared as an int
