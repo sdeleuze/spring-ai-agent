@@ -71,12 +71,26 @@ import org.springframework.util.Assert;
  * attributes.
  *
  * <p>
- * Completed tool rounds notify {@link TurnHook turn hooks} and publish
- * {@link TurnProgressedEvent}. With checkpointing enabled, a resumed turn continues after
- * its last completed round. This requires the client's tool-loop conversation history to
- * remain enabled. Per-call {@link ChatOptions} are not restored. Tools that interrupt a
- * run can obtain the resume value through
+ * Each tool round notifies {@link TurnHook turn hooks} and publishes
+ * {@link TurnProgressedEvent} twice: when the model requests the tool calls, and when
+ * their results are appended. This requires the client's tool-loop conversation history
+ * to remain enabled. Tools that interrupt a run can obtain the resume value through
  * {@link ExecutionContext#consumeResumeValue(ParameterizedTypeReference)}.
+ *
+ * <p>
+ * With checkpointing enabled, a resumed turn continues after its last completed round. If
+ * the model already requested the next tool calls, they are executed as requested,
+ * without calling the model again, so without model events nor additional usage:
+ * <ul>
+ * <li>All the tool calls of the request are executed, including the ones completed before
+ * the interruption, and the first one consuming the resume value gets it.</li>
+ * <li>A tool call that failed the run is executed again as is. If it can not succeed,
+ * like one of an unknown tool, start a new run instead.</li>
+ * <li>Per-call {@link ChatOptions} are not restored, so a tool only provided there can
+ * not be executed.</li>
+ * <li>The tool calls are read from the checkpoint, so end users must not have write
+ * access to the checkpoint store.</li>
+ * </ul>
  *
  * <p>
  * The client is always called, never streamed, so its tool loop runs on the thread of the
@@ -94,6 +108,12 @@ import org.springframework.util.Assert;
  * @see org.springframework.ai.agent.graph.builtins.AgentNodes#subAgent(String, Agent)
  */
 public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
+
+	/**
+	 * The name of the {@link TurnProgressedEvent#step() step} completed when the model
+	 * requests tool calls, before they are executed.
+	 */
+	public static final String TOOL_CALL_REQUEST = "tool-call-request";
 
 	/**
 	 * The name of the {@link TurnProgressedEvent#step() step} completed by each tool
@@ -164,7 +184,8 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 	}
 
 	/**
-	 * Resume the turn after its last completed tool round.
+	 * Resume the turn after its last completed tool round, executing the tool calls of
+	 * the pending request, if any, without calling the model again.
 	 */
 	@Override
 	protected O resume(ExecutionContext context) {

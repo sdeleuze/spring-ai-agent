@@ -42,6 +42,7 @@ import org.springframework.ai.agent.AgentRunResult;
 import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.Feature;
 import org.springframework.ai.agent.InteractionRequiredException;
+import org.springframework.ai.agent.ModelExecutionContext;
 import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
 import org.springframework.ai.agent.RunEvent.RunFailedEvent;
 import org.springframework.ai.agent.RunEvent.RunStartedEvent;
@@ -739,7 +740,34 @@ class ChatClientAgentTests {
 			.extracting(event -> ((MessageEvent) event).message())
 			.containsExactlyElementsOf(result.messages());
 		assertThat(events).filteredOn(TurnProgressedEvent.class::isInstance)
-			.containsExactly(new TurnProgressedEvent("", ChatClientAgent.TOOL_ROUND));
+			.containsExactly(new TurnProgressedEvent("", ChatClientAgent.TOOL_CALL_REQUEST),
+					new TurnProgressedEvent("", ChatClientAgent.TOOL_ROUND));
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void toolCallRequestIsReportedPendingThenAppendedWithItsRound(boolean modelStreaming) throws Exception {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Sunny in Paris");
+		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
+		List<String> steps = new CopyOnWriteArrayList<>();
+		Agent<String, String> agent = ChatClientAgent.builder(chatClient).hook((TurnHook) (step, context) -> {
+			AssistantMessage request = ((ModelExecutionContext) context).getPendingToolCallRequest();
+			String pending = (request != null ? request.getToolCalls().get(0).name() : "none");
+			List<MessageType> messages = context.getConversation()
+				.getMessages()
+				.stream()
+				.map(Message::getMessageType)
+				.toList();
+			steps.add("%s pending=%s conversation=%s".formatted(step, pending, messages));
+		}).build();
+
+		AgentRunResult<String> result = (modelStreaming ? agent.run("Weather in Paris?").result()
+				: agent.result("Weather in Paris?"));
+
+		assertThat(result.output()).isEqualTo("Sunny in Paris");
+		assertThat(steps).containsExactly("tool-call-request pending=getWeather conversation=[USER]",
+				"tool-round pending=none conversation=[USER, ASSISTANT, TOOL]");
 	}
 
 	@ParameterizedTest

@@ -72,10 +72,16 @@ import org.springframework.ai.agent.graph.NodeInterceptor;
 import org.springframework.ai.agent.graph.NodeListener;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.graph.builtins.ToolCallLoop;
+import org.springframework.ai.agent.model.ModelEvent;
+import org.springframework.ai.agent.model.ModelEvent.ModelCallStartedEvent;
 import org.springframework.ai.agent.serialization.SerializableStorage;
 import org.springframework.ai.agent.test.ScriptedChatModel;
+import org.springframework.ai.agent.tools.AgentTools;
 import org.springframework.ai.agent.tools.ToolCallInterceptor;
+import org.springframework.ai.agent.tools.ToolEvent;
+import org.springframework.ai.agent.tools.ToolEvent.ToolCallStartedEvent;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
@@ -85,6 +91,10 @@ import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.core.ParameterizedTypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1216,7 +1226,6 @@ class CheckpointFeatureTests {
 				: new InMemoryCheckpointStore());
 		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
 			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
-			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
 			.reply("Sunny in Paris and Lyon");
 		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
 		List<String> approvals = new CopyOnWriteArrayList<>();
@@ -1236,10 +1245,11 @@ class CheckpointFeatureTests {
 
 		assertThat(agents.get().resumeResult(e.getRunId(), "approved").output()).isEqualTo("Sunny in Paris and Lyon");
 		assertThat(approvals).containsExactly("approved");
-		// The interrupted round is requested again from the restored conversation
-		assertThat(chatModel.getPrompts()).hasSize(4);
+		// The interrupted round is not requested again: its request is in the checkpoint
+		assertThat(chatModel.getPrompts()).hasSize(3);
 		assertThat(chatModel.getPrompts().get(2).getInstructions()).extracting(Message::getMessageType)
-			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT,
+					MessageType.TOOL);
 		assertThat(chatModel.getPrompts().get(2).getInstructions().get(0).getText())
 			.isEqualTo("Weather in Paris and Lyon?");
 	}
@@ -1247,7 +1257,6 @@ class CheckpointFeatureTests {
 	@Test
 	void chatClientAgentInterruptedAfterItsFirstRoundResumesNestedInAGraph() {
 		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
-			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
 			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
 			.reply("Sunny in Paris and Lyon");
 		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
@@ -1266,7 +1275,153 @@ class CheckpointFeatureTests {
 
 		assertThat(agent.resumeResult(e.getRunId(), "approved").output()).isEqualTo("Sunny in Paris and Lyon");
 		assertThat(approvals).containsExactly("approved");
-		assertThat(chatModel.getPrompts()).hasSize(4);
+		assertThat(chatModel.getPrompts()).hasSize(3);
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void chatClientAgentInterruptedInItsFirstRoundResumesWithTheRequestedToolCall(boolean modelStreaming,
+			@TempDir File dir) throws Exception {
+		CheckpointStore checkpointStore = new FileCheckpointStore(dir);
+		ScriptedChatModel chatModel = new ScriptedChatModel().usage(10, 5)
+			.replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Sunny in Paris");
+		WeatherTools weatherTools = new WeatherTools();
+		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(weatherTools).build();
+		List<String> approvals = new CopyOnWriteArrayList<>();
+		List<AgentEvent> events = new CopyOnWriteArrayList<>();
+		// A new agent for the resumption, as after a restart of the application
+		Supplier<Agent<String, String>> agents = () -> ChatClientAgent.builder(chatClient)
+			.interceptor(approval(approvals))
+			.enable(new CheckpointFeature(checkpointStore))
+			.listener(AgentListener.of(AgentEvent.class, events::add))
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> {
+				if (modelStreaming) {
+					agents.get().run("Weather in Paris?").result();
+				}
+				else {
+					agents.get().result("Weather in Paris?");
+				}
+			})
+			.actual();
+		assertThat(e.getPayload()).isEqualTo("Approve getWeather?");
+		assertThat(weatherTools.invocations).hasValue(0);
+		// The request is not in the conversation before its round completes
+		ResumeState snapshot = checkpointStore.getLatestSnapshot(e.getRunId());
+		assertThat(snapshot).isNotNull();
+		assertThat(snapshot.getSerializedConversation()).hasSize(1);
+		events.clear();
+
+		AgentRunResult<String> result = (modelStreaming ? agents.get().resumeRun(e.getRunId(), "approved").result()
+				: agents.get().resumeResult(e.getRunId(), "approved"));
+
+		assertThat(result.output()).isEqualTo("Sunny in Paris");
+		assertThat(approvals).containsExactly("approved");
+		assertThat(weatherTools.invocations).hasValue(1);
+		assertThat(result.messages()).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);
+		// The model gets the result of the tool call it requested before the interruption
+		assertThat(chatModel.getPrompts()).hasSize(2);
+		List<Message> sent = chatModel.lastPrompt().getInstructions();
+		assertThat(sent).extracting(Message::getMessageType)
+			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
+		assertThat(((AssistantMessage) sent.get(1)).getToolCalls()).singleElement()
+			.satisfies(toolCall -> assertThat(toolCall.id()).isEqualTo("call-1"));
+		assertThat(((ToolResponseMessage) sent.get(2)).getResponses()).singleElement()
+			.satisfies(response -> assertThat(response.id()).isEqualTo("call-1"));
+		// The replayed request has no model events and adds no usage
+		assertThat(events).filteredOn(event -> event instanceof ModelEvent || event instanceof ToolEvent)
+			.first()
+			.isInstanceOf(ToolCallStartedEvent.class);
+		assertThat(events).filteredOn(ModelCallStartedEvent.class::isInstance).hasSize(1);
+		assertThat(result.usage()).isEqualTo(new DefaultUsage(20, 10));
+	}
+
+	/**
+	 * An agent exposed as a tool, interrupted after its first node: the tool call is
+	 * executed again, and the agent goes on after its first node.
+	 */
+	@Test
+	void chatClientAgentResumesAnAgentToolInterruptedAfterItsFirstNode() {
+		AtomicInteger prepared = new AtomicInteger();
+		Node<Question, String> prepare = AgentNodes.builder("prepare")
+			.inputType(Question.class)
+			.outputType(String.class)
+			.action(q -> {
+				prepared.incrementAndGet();
+				return "Trip to " + q.cities();
+			})
+			.build();
+		Node<String, String> confirm = AgentNodes.builder("confirm")
+			.inputType(String.class)
+			.outputType(String.class)
+			.action((trip, ctx) -> {
+				String confirmation = ctx.consumeResumeValue(ParameterizedTypeReference.forType(String.class));
+				if (confirmation == null) {
+					throw new InteractionRequiredException("Confirm " + trip + "?", ctx.getRunId(), ctx.getPath());
+				}
+				return trip + " is " + confirmation;
+			})
+			.build();
+		Agent<Question, String> booking = GraphAgent.builder(Graph.sequence(prepare).then(confirm).build())
+			.name("book")
+			.description("Books a trip")
+			.build();
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("book", "{\"cities\":\"Lisbon\"}")
+			.reply("The trip is booked");
+		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(AgentTools.asToolCallback(booking)).build();
+		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(new CheckpointFeature()).build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Book a trip to Lisbon"))
+			.actual();
+		assertThat(e.getPayload()).isEqualTo("Confirm Trip to Lisbon?");
+
+		AgentRunResult<String> result = agent.resumeResult(e.getRunId(), "confirmed");
+
+		assertThat(result.output()).isEqualTo("The trip is booked");
+		assertThat(prepared).hasValue(1);
+		assertThat(chatModel.getPrompts()).hasSize(2);
+		assertThat(toolResults(result)).containsExactly("\"Trip to Lisbon is confirmed\"");
+	}
+
+	/**
+	 * A client failing the run when a tool fails, instead of sending the failure to the
+	 * model: the next attempt gives another chance to the tool.
+	 */
+	@Test
+	void toolCallFailingTheRunOfAChatClientAgentIsExecutedAgain() {
+		AtomicInteger executions = new AtomicInteger();
+		ToolCallback sendEmail = FunctionToolCallback.builder("sendEmail", (Map<String, Object> input) -> {
+			if (executions.getAndIncrement() == 0) {
+				throw new IllegalStateException("Mail server down");
+			}
+			return "sent";
+		}).inputType(new ParameterizedTypeReference<Map<String, Object>>() {
+		}).build();
+		ToolCallingManager toolCallingManager = ToolCallingManager.builder()
+			.toolExecutionExceptionProcessor(new DefaultToolExecutionExceptionProcessor(true))
+			.build();
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("sendEmail", "{}").reply("Done");
+		ChatClient chatClient = ChatClient.builder(chatModel)
+			.defaultTools(sendEmail)
+			.defaultAdvisors(ToolCallingAdvisor.builder().toolCallingManager(toolCallingManager).build())
+			.build();
+		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(new CheckpointFeature()).build();
+
+		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("Send an email"))
+			.withStackTraceContaining("Mail server down")
+			.actual();
+
+		AgentRunResult<String> result = agent.result("Send an email", e.getRunId());
+
+		assertThat(result.output()).isEqualTo("Done");
+		assertThat(toolResults(result)).containsExactly("\"sent\"");
+		assertThat(executions).hasValue(2);
+		assertThat(chatModel.getPrompts()).hasSize(2);
 	}
 
 	/**
@@ -1285,7 +1440,6 @@ class CheckpointFeatureTests {
 
 		ScriptedChatModel chatModel = new ScriptedChatModel() //
 			.replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
-			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
 			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
 			.reply("Sunny in Paris and Lyon");
 		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
@@ -1529,6 +1683,15 @@ class CheckpointFeatureTests {
 				.build(g -> g.edge(g.start, nested).edge(nested, g.end)))
 			.enable(new CheckpointFeature())
 			.build();
+	}
+
+	private static List<String> toolResults(AgentRunResult<?> result) {
+		return result.messages()
+			.stream()
+			.filter(ToolResponseMessage.class::isInstance)
+			.flatMap(message -> ((ToolResponseMessage) message).getResponses().stream())
+			.map(ToolResponseMessage.ToolResponse::responseData)
+			.toList();
 	}
 
 	private static ToolCallInterceptor approval(List<String> approvals) {

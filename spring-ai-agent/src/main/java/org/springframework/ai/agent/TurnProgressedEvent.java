@@ -18,7 +18,7 @@ package org.springframework.ai.agent;
 
 /**
  * Published when a step of the turn of an agent completes, reaching a point the turn can
- * be resumed from, like a completed tool round of a
+ * be resumed from, like a tool call request or a completed tool round of a
  * {@link org.springframework.ai.agent.chatclient.ChatClientAgent}, once the
  * {@link TurnHook turn hooks} succeeded. The {@link ExecutionContext#getConversation()
  * conversation} and {@link ExecutionContext#getStorage() storage} of the context the
@@ -34,7 +34,8 @@ package org.springframework.ai.agent;
  * @author Eric Bottard
  * @author Christian Tzolov
  * @param path the path of the context of the agent running the turn
- * @param step the name of the completed step, like the name of a graph node or
+ * @param step the name of the completed step, like the name of a graph node,
+ * {@link org.springframework.ai.agent.chatclient.ChatClientAgent#TOOL_CALL_REQUEST} or
  * {@link org.springframework.ai.agent.chatclient.ChatClientAgent#TOOL_ROUND}
  */
 public record TurnProgressedEvent(String path, String step) implements AgentEvent {

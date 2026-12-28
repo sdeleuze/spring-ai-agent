@@ -18,6 +18,8 @@ package org.springframework.ai.agent.chatclient;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 import org.springframework.ai.agent.ModelExecutionContext;
 import org.springframework.ai.agent.model.ModelCallInterceptor;
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -46,6 +48,11 @@ import org.springframework.core.Ordered;
  * {@link ChatClientAgent}, once the other advisors modified it, or rejected it and called
  * the model again.
  *
+ * <p>
+ * Each recorded request is reported as a turn progress. A turn resumed with a request
+ * still pending gets it as the reply of its first model round, without calling the model,
+ * so the tool calls are executed as first requested.
+ *
  * @author Sebastien Deleuze
  * @author Eric Bottard
  * @author Christian Tzolov
@@ -71,6 +78,11 @@ class ModelCallAdvisor implements CallAdvisor {
 	private List<Message> pendingInput;
 
 	/**
+	 * The tool call request pending when the turn resumed, until it is replayed.
+	 */
+	private @Nullable AssistantMessage requestToReplay;
+
+	/**
 	 * Create the advisor of a turn.
 	 * @param context the context of the agent
 	 * @param input the input messages of the turn, appended to the conversation with the
@@ -82,16 +94,25 @@ class ModelCallAdvisor implements CallAdvisor {
 			.chatModel(prompt -> context.callModel(prompt.getInstructions(), prompt.getOptions()))
 			.build();
 		this.pendingInput = List.copyOf(input);
+		this.requestToReplay = context.getPendingToolCallRequest();
 	}
 
 	@Override
 	public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
+		AssistantMessage replayed = this.requestToReplay;
+		if (replayed != null) {
+			// Already pending and checkpointed
+			this.requestToReplay = null;
+			ChatResponse chatResponse = new ChatResponse(List.of(new Generation(replayed)));
+			return ChatClientResponse.builder().chatResponse(chatResponse).context(request.context()).build();
+		}
 		ChatClientResponse response = this.delegate.adviseCall(request, chain);
 		ChatResponse chatResponse = response.chatResponse();
 		Generation result = (chatResponse != null) ? chatResponse.getResult() : null;
 		if (result != null && result.getOutput().hasToolCalls()) {
 			this.context.appendModelReply(this.pendingInput, result.getOutput());
 			this.pendingInput = List.of();
+			this.context.reportTurnProgress(ChatClientAgent.TOOL_CALL_REQUEST);
 		}
 		return response;
 	}

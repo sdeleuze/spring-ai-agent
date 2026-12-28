@@ -38,15 +38,20 @@ import org.springframework.util.Assert;
  *
  * <p>
  * Saves a {@link ResumeState} at the end of each step of a turn, reported to its
- * {@link TurnHook}, like a completed graph node or chat client tool round, subgraphs and
- * subagents included. Restores the latest snapshot when a run starts and deletes it on
- * successful completion. Failed and interrupted runs retain their latest snapshot for
- * resumption.
+ * {@link TurnHook}, like a completed graph node, or a tool call request or completed tool
+ * round of a chat client, subgraphs and subagents included. Restores the latest snapshot
+ * when a run starts and deletes it on successful completion. Failed and interrupted runs
+ * retain their latest snapshot for resumption.
  *
  * <p>
  * An interrupted run resumes from its latest snapshot, executing again the step that
- * interrupted it, so it can only be resumed if a graph node or a tool round completed
- * before the interruption.
+ * interrupted it, so it can only be resumed if a graph node completed, or the model of a
+ * chat client requested tool calls, before the interruption. All the tool calls of an
+ * interrupted request are executed again, including the ones that completed.
+ *
+ * <p>
+ * The tool calls to execute are read from the snapshot, so end users must not have write
+ * access to the {@link CheckpointStore}.
  *
  * <p>
  * {@link org.springframework.ai.agent.graph.builtins.AgentNodes#parallel(String, java.util.List, SelectionPolicy)

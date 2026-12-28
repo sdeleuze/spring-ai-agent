@@ -25,9 +25,9 @@ The terms are aligned with the [turn status](https://spring-ai-community.github.
 - **Turn**: what one attempt of an agent does, from its input to its output, like from a user message to the last answer of the model, with every tool call in between.
   A subagent runs a turn nested in the one of its parent.
 - **Tool round**: a tool call request of the model and the results of its tool calls.
-- **Step**: a part of a turn ending at a point the turn can be resumed from, like a completed graph node, a completed tool round of a `ChatClientAgent`, or an A2A task asking for input.
+- **Step**: a part of a turn ending at a point the turn can be resumed from, like a completed graph node, a tool call request or a completed tool round of a `ChatClientAgent`, or an A2A task asking for input.
   Agents report the end of each step with `ExecutionContext#reportTurnProgress(step)`, which invokes the `TurnHook`s, like the one of the `CheckpointFeature` saving a checkpoint, then publishes a `TurnProgressedEvent`.
-  The conversation and storage of the context are then enough to resume the turn: the name of a step, like the one of a graph node or `tool-round`, only tells hooks and listeners what completed, and is not unique.
+  The conversation and storage of the context are then enough to resume the turn: the name of a step, like the one of a graph node, `tool-call-request` or `tool-round`, only tells hooks and listeners what completed, and is not unique.
 - **Resume state**: a checkpoint, the chain of the states of the nested contexts of the run, from the root one to the innermost one, see `ResumeState`.
   Each level but the innermost one is a `ParentResumeState`, naming the nested context its child resumes in, like the graph node running a subagent.
 
@@ -420,7 +420,7 @@ The `.hook(..)`, `.listener(..)` and `.interceptor(..)` builder shortcuts enable
 | Feature | Extension points |
 | --- | --- |
 | `SessionFeature` | `RunHook#onRunStart` restores the conversation of the session, a `ConversationInterceptor` only allows appending to it, and `RunHook#onRunCompletion` appends the messages of the run to it, compacting it if configured |
-| `CheckpointFeature` | `RunHook#onRunStart` restores the latest checkpoint, `TurnHook#onTurnProgress` saves one at the end of each [step](#vocabulary), like a completed graph node or a tool round of a `ChatClientAgent`, and `RunHook#onRunCompletion` deletes them |
+| `CheckpointFeature` | `RunHook#onRunStart` restores the latest checkpoint, `TurnHook#onTurnProgress` saves one at the end of each [step](#vocabulary), like a completed graph node, or a tool call request or completed tool round of a `ChatClientAgent`, and `RunHook#onRunCompletion` deletes them |
 
 **Events** are immutable records implementing `AgentEvent`, an open interface, carrying a `path()`, typically the one of their context, published once with `context.getPipeline().publish(event)`.
 Each listener interface routes the events of its concern to its methods with `instanceof` checks, so a concern added by another module follows the same pattern without changing the core.
@@ -429,7 +429,7 @@ Each listener interface routes the events of its concern to its methods with `in
 | --- | --- | --- | --- | --- |
 | `RunStartedEvent`, `RunCompletedEvent`, `RunFailedEvent`, `RunInterruptedEvent` | By the top-level agent only, when the run starts or resumes, and when it ends | `RunListener` | `RunHook` | |
 | `AgentStartedEvent`, `AgentResumedEvent`, `AgentCompletedEvent`, `AgentFailedEvent`, `AgentInterruptedEvent` | By every agent, the top-level one and subagents, around its invocation | `AgentLifecycleListener` | `AgentLifecycleHook` | |
-| `TurnProgressedEvent` | At the end of each [step](#vocabulary) of a turn: when a graph node completes, when a `ChatClientAgent` completes a round of its tool loop, or when the task of an `A2ANativeRemoteAgent` asks for input or authentication | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
+| `TurnProgressedEvent` | At the end of each [step](#vocabulary) of a turn: when a graph node completes, when the model of a `ChatClientAgent` requests tool calls, when their tool round completes, or when the task of an `A2ANativeRemoteAgent` asks for input or authentication | `AgentListener<TurnProgressedEvent>` | `TurnHook` | |
 | `NodeStartedEvent`, `NodeCompletedEvent`, `NodeFailedEvent` | Around each node execution | `NodeListener` | | `NodeInterceptor` |
 | `ModelCallStartedEvent`, `ModelCallCompletedEvent`, `ModelCallFailedEvent` | Around each model call | `ModelListener` | | `ModelCallInterceptor` |
 | `ModelFrameEvent` | For each content frame of a model response: its deltas with model streaming, then its complete frames | `ModelListener` | | |
@@ -496,8 +496,13 @@ They must be thread-safe, since they run concurrently within [parallel branches]
 - **`CheckpointFeature`** saves a checkpoint at the end of each step, with an `InMemoryCheckpointStore` or a `FileCheckpointStore`.
   Running the same `RunIdentification` again after a crash resumes after the last completed step, inside subgraphs and subagents included.
   The checkpoints of a run are deleted once it completes.
-  An interrupted run resumes from its last checkpoint, executing again the step that interrupted it, so it can only be resumed if a graph node or a tool round completed before the interruption.
-  For a `ChatClientAgent`, the `CheckpointAdvisor` reports a turn progress once each tool round is appended to the conversation, so the tools of previous rounds are not executed again.
+  An interrupted run resumes from its last checkpoint, executing again the step that interrupted it, so it can only be resumed if a graph node completed, or the model of a `ChatClientAgent` requested tool calls, before the interruption.
+  The tool calls to execute are read from the checkpoint, so end users must not have write access to the checkpoint store.
+- **Tool rounds of a `ChatClientAgent`**: each one saves two checkpoints, when the model requests the tool calls, reported by the `ModelCallAdvisor`, and when the round is appended to the conversation, reported by the `CheckpointAdvisor`, so the tools of previous rounds are not executed again.
+  A turn resumed with a pending request replays it in place of its first model call: the tool calls are executed as first requested, and the replayed round has no model events and adds no usage.
+  All the tool calls of the request are executed, including the ones completed before the interruption, and the first one consuming the resume value gets it.
+  A tool call that failed the run is executed again as is, like with a `ModelGraphAgent`, so one that cannot succeed, like the one of an unknown tool, requires a new run id.
+  The `ChatOptions` of a call are not restored, so a tool only provided there cannot be executed on resume.
 - **How a run resumes**: at any nesting depth, where it left off.
   A graph follows its edges again from the output of the last completed node, so its edge conditions and transformers must be pure.
   A [parallel node](#parallel-execution) is atomic: it is executed again as a whole.
@@ -593,6 +598,7 @@ Setting an attribute twice on the same context fails, except that the factory of
 ## Known limitations
 
 - **Parallel branches.** `ThreadLocal`s, like the ones of tracing or logging, are not propagated to their threads.
-- **Agents as tools.** The context of a subagent exposed as a tool is named after the tool, which is not unique when the model calls it more than once in a run, so resuming from a checkpoint taken inside it fails.
+- **Agents as tools.** The context of a subagent exposed as a tool is named after the tool, which is neither the name of a graph node nor unique when the model calls it more than once.
+  A `ChatClientAgent` resumes from a checkpoint taken inside it when it is the only agent tool called by the request, while resuming may fail with several ones, or under a `ModelGraphAgent`.
 - **Reactor.** Model streaming currently adapts the Reactor `Flux` of `ChatModel#stream` to a `Source`, consumed on the agent thread.
   The target is to replace this Reactor-based infrastructure with a pure `Source` one in Spring AI 3.0.
