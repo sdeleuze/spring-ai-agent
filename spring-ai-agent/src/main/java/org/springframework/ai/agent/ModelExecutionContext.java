@@ -18,6 +18,7 @@ package org.springframework.ai.agent;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -40,6 +41,7 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.model.frame.ChatModelFrame;
 import org.springframework.ai.chat.model.frame.ChatModelFrames;
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -47,6 +49,9 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.ai.tool.execution.ToolExecutionException;
+import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.Assert;
 
@@ -91,6 +96,10 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * The result of a tool call whose result was never sent.
 	 */
 	private static final String NO_TOOL_RESULT = "No result was recorded for this tool call.";
+
+	private static final ToolExecutionExceptionProcessor toolExceptionProcessor = DefaultToolExecutionExceptionProcessor
+		.builder()
+		.build();
 
 	private final ModelAccessor modelAccessor;
 
@@ -485,11 +494,16 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * {@link #appendToolRound(ToolResponseMessage)}. Use {@link #call(Message)} to send
 	 * the result. Tools can get the attributes of this context by implementing
 	 * {@link org.springframework.ai.agent.tools.AttributeAwareToolCallback}.
+	 * <p>
+	 * A {@link ToolExecutionException}, thrown by a tool like a {@code @Tool} method
+	 * failing, is turned into the result sent to the model, like a {@code ChatClient}
+	 * does by default, so the model can recover. Other exceptions fail the call.
+	 * @see ToolsContext#executeToolCall(String, String, String, ToolContext,
+	 * ExecutionContext)
 	 */
 	public ToolResponseMessage executeToolCalls(List<ToolCall> toolCalls) {
 		List<ToolResponse> responses = toolCalls.stream()
-			.map(toolCall -> this.toolsContext.executeToolCall(toolCall, this))
-			.map(tr -> new ToolResponse(tr.id(), tr.name(), tr.result()))
+			.map(toolCall -> new ToolResponse(toolCall.id(), toolCall.name(), executeToolCall(toolCall)))
 			.toList();
 		ToolResponseMessage results = ToolResponseMessage.builder().responses(responses).build();
 		AssistantMessage request = getPendingToolCallRequest();
@@ -497,6 +511,16 @@ public final class ModelExecutionContext extends ExecutionContext {
 			appendToolRound(results);
 		}
 		return results;
+	}
+
+	private String executeToolCall(ToolCall toolCall) {
+		try {
+			return this.toolsContext.executeToolCall(toolCall.id(), toolCall.name(), toolCall.arguments(),
+					new ToolContext(Map.of()), this);
+		}
+		catch (ToolExecutionException ex) {
+			return toolExceptionProcessor.process(ex);
+		}
 	}
 
 	/**

@@ -82,6 +82,7 @@ String answer = agent.result("Weather in Paris?").output();
   The final reply is the one of the response of the client, so as modified by its advisors, like one redacting it, and without the replies an advisor rejected before calling the model again, like the `StructuredOutputValidationAdvisor`.
   Its instructions are the `defaultSystem` of the client, and no memory advisor should be configured, since the conversation already carries the history.
   The model calls and tool callbacks of the client go through the interceptors of the run and publish their events.
+  Its tool loop, with the tool call limits, confirmations, observations and exception processing of its `ToolCallingManager`, executes the tools of the request with `ToolsContext#executeToolCall`, like a `ModelExecutionContext`.
   `inputType(type[, inputMapper])` makes it take any input type, sent as the text of the user message, and `promptInput()` makes it take a `Prompt`.
 
 ### Run result

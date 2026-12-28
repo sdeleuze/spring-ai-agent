@@ -18,6 +18,8 @@ package org.springframework.ai.agent.chatclient;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.tools.ToolsContext;
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -25,16 +27,23 @@ import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 
 /**
- * Advisor added per request by {@link ChatClientAgent}, wrapping each tool callback of
- * the request so that its calls go through the
- * {@link org.springframework.ai.agent.tools.ToolCallInterceptor tool call interceptors}
- * of the run and publish tool events, as in a model-aware graph. Ordered before the
- * {@link ToolCallingAdvisor}, so it sees the request the tool loop will execute.
+ * Advisor added per request by {@link ChatClientAgent}, making the tool loop of the
+ * client execute the tools of the request with a {@link ToolsContext}, like a model-aware
+ * graph: through the {@link org.springframework.ai.agent.tools.ToolCallInterceptor tool
+ * call interceptors} of the run, which can proceed with another tool of the request, and
+ * publishing tool events. Ordered before the {@link ToolCallingAdvisor}, so it sees the
+ * request the tool loop will execute.
+ * <p>
+ * The tool loop still belongs to the client, with its {@code ToolCallingManager}: tool
+ * call limits, confirmations, observations, tool context and exception processing.
  * <p>
  * Tools the client resolves by name rather than by callback are not intercepted.
  *
@@ -73,8 +82,9 @@ public class ToolEventsAdvisor implements CallAdvisor {
 		if (callbacks == null || callbacks.isEmpty()) {
 			return request;
 		}
+		ToolsContext toolsContext = new ToolsContext(callbacks);
 		List<ToolCallback> intercepted = callbacks.stream()
-			.<ToolCallback>map(callback -> ToolsContext.intercept(callback, this.context))
+			.<ToolCallback>map(callback -> new ToolsContextCallback(callback, toolsContext, this.context))
 			.toList();
 		ToolCallingChatOptions advised = options.mutate().toolCallbacks(intercepted).build();
 		return request.mutate().prompt(prompt.mutate().chatOptions(advised).build()).build();
@@ -88,6 +98,37 @@ public class ToolEventsAdvisor implements CallAdvisor {
 	@Override
 	public int getOrder() {
 		return DEFAULT_ORDER;
+	}
+
+	/**
+	 * A tool of the request, executed by the {@link ToolsContext}, a {@link ToolCallback}
+	 * being the only thing the tool loop of the client can call.
+	 */
+	private record ToolsContextCallback(ToolCallback tool, ToolsContext toolsContext,
+			ExecutionContext context) implements ToolCallback {
+
+		@Override
+		public ToolDefinition getToolDefinition() {
+			return this.tool.getToolDefinition();
+		}
+
+		@Override
+		public ToolMetadata getToolMetadata() {
+			return this.tool.getToolMetadata();
+		}
+
+		@Override
+		public String call(String toolInput) {
+			return call(toolInput, null);
+		}
+
+		@Override
+		public String call(String toolInput, @Nullable ToolContext toolContext) {
+			// Spring AI does not give the id of the call to the callback
+			return this.toolsContext.executeToolCall(null, getToolDefinition().name(), toolInput, toolContext,
+					this.context);
+		}
+
 	}
 
 }

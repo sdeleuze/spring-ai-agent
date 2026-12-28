@@ -17,19 +17,24 @@
 package org.springframework.ai.agent.tools;
 
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
 import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.agent.TestContexts;
 import org.springframework.ai.agent.model.ModelAccessor;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
@@ -70,6 +75,43 @@ class ToolsContextTests {
 
 		assertThatIllegalStateException().isThrownBy(() -> new ToolsContext(accessor, List.of(this.search)))
 			.withMessageContaining("Multiple tools with the same name (search)");
+	}
+
+	@Test
+	void toolIsExecutedWithTheToolContext() {
+		ToolCallback tool = FunctionToolCallback
+			.builder("search", (String input, ToolContext toolContext) -> input + toolContext.getContext().get("user"))
+			.description("A tool")
+			.inputType(String.class)
+			.build();
+		ToolsContext toolsContext = new ToolsContext(List.of(tool, this.readFile));
+
+		String result = toolsContext.executeToolCall("call-1", "search", "\"query of \"",
+				new ToolContext(Map.of("user", "alice")), TestContexts.root());
+
+		assertThat(result).isEqualTo("\"query of alice\"");
+	}
+
+	@Test
+	void toolExecutionExceptionIsThrown() {
+		ToolCallback tool = FunctionToolCallback.builder("search", (String input) -> {
+			throw new IllegalArgumentException("Invalid query");
+		}).description("A tool").inputType(String.class).build();
+		ToolsContext toolsContext = new ToolsContext(List.of(tool));
+
+		assertThatExceptionOfType(ToolExecutionException.class)
+			.isThrownBy(() -> toolsContext.executeToolCall("call-1", "search", "\"query\"", null, TestContexts.root()))
+			.withMessage("Invalid query");
+	}
+
+	@Test
+	void unknownToolIsRejected() {
+		ToolsContext toolsContext = new ToolsContext(List.of(this.search));
+
+		assertThatIllegalStateException()
+			.isThrownBy(
+					() -> toolsContext.executeToolCall("call-1", "readFile", "\"query\"", null, TestContexts.root()))
+			.withMessageContaining("readFile");
 	}
 
 	private static ToolCallback tool(String name) {

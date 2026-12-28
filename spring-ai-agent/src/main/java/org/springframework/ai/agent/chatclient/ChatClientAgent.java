@@ -109,7 +109,8 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 	private final ClientModelAccessor modelAccessor = new ClientModelAccessor();
 
 	/**
-	 * No tools: the tools of the client are executed by its tool loop.
+	 * No tools: the tools of the client are the ones of each request, executed by its
+	 * tool loop with the {@link ToolEventsAdvisor}.
 	 */
 	private final ToolsContext toolsContext = new ToolsContext(List.of());
 

@@ -61,12 +61,15 @@ import org.springframework.ai.agent.model.ModelEvent.ModelFrameEvent;
 import org.springframework.ai.agent.model.ModelListener;
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.agent.tools.ToolCallInterceptor;
+import org.springframework.ai.agent.tools.ToolEvent;
+import org.springframework.ai.agent.tools.ToolEvent.ToolCallFailedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallStartedEvent;
 import org.springframework.ai.agent.tools.ToolListener;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.StructuredOutputValidationAdvisor;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
 import org.springframework.ai.chat.client.advisor.api.StreamAdvisor;
@@ -90,6 +93,7 @@ import org.springframework.ai.content.Media;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
+import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.ai.tool.metadata.ToolMetadata;
@@ -125,6 +129,63 @@ class ChatClientAgentTests {
 		// call
 		assertThat(events).containsExactly("run-started", "agent-started", "llm", "tool:getWeather", "llm",
 				"agent-completed", "run-completed");
+	}
+
+	@Test
+	void toolIsResolvedWithTheNameTheInterceptorsProceedWith() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getForecast", "{\"city\":\"Paris\"}")
+			.reply("Sunny in Paris");
+		WeatherTools weatherTools = new WeatherTools();
+		ToolCallback forecast = FunctionToolCallback
+			.builder("getForecast", (Map<String, String> input) -> "Unavailable")
+			.description("Get the forecast of a city")
+			.inputType(new ParameterizedTypeReference<Map<String, String>>() {
+			})
+			.build();
+		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(weatherTools, forecast).build();
+		List<String> events = new CopyOnWriteArrayList<>();
+		Agent<String, String> agent = ChatClientAgent.builder(chatClient)
+			.interceptor((ToolCallInterceptor) (jp, name, arguments, ctx) -> jp.proceed("getWeather", arguments, ctx))
+			.enable(recorder(events))
+			.build();
+
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny in Paris");
+		assertThat(weatherTools.invocations).hasValue(1);
+		// The events carry the name sent by the model, and so does the tool response
+		assertThat(events).contains("tool:getForecast").doesNotContain("tool:getWeather");
+		ToolResponseMessage toolResponse = (ToolResponseMessage) chatModel.lastPrompt().getInstructions().get(2);
+		assertThat(toolResponse.getResponses()).singleElement().satisfies(response -> {
+			assertThat(response.name()).isEqualTo("getForecast");
+			assertThat(response.responseData()).isEqualTo("\"It's sunny in Paris\"");
+		});
+	}
+
+	@Test
+	void toolFailureIsProcessedByTheToolCallingManagerOfTheClient() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Sorry");
+		ToolCallback weatherTool = FunctionToolCallback.builder("getWeather", (Map<String, String> input) -> {
+			throw new IllegalStateException("Service unavailable");
+		}).description("Get the weather of a city").inputType(new ParameterizedTypeReference<Map<String, String>>() {
+		}).build();
+		ToolCallingManager toolCallingManager = ToolCallingManager.builder()
+			.toolExecutionExceptionProcessor(ex -> "Processed by the client: " + ex.getMessage())
+			.build();
+		ChatClient chatClient = ChatClient.builder(chatModel)
+			.defaultTools(weatherTool)
+			.defaultAdvisors(ToolCallingAdvisor.builder().toolCallingManager(toolCallingManager).build())
+			.build();
+		List<ToolEvent> events = new CopyOnWriteArrayList<>();
+		Agent<String, String> agent = ChatClientAgent.builder(chatClient)
+			.listener(AgentListener.of(ToolEvent.class, events::add))
+			.build();
+
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sorry");
+		ToolResponseMessage toolResponse = (ToolResponseMessage) chatModel.lastPrompt().getInstructions().get(2);
+		assertThat(toolResponse.getResponses()).singleElement()
+			.satisfies(response -> assertThat(response.responseData())
+				.isEqualTo("Processed by the client: Service unavailable"));
+		assertThat(events).hasExactlyElementsOfTypes(ToolCallStartedEvent.class, ToolCallFailedEvent.class);
 	}
 
 	@ParameterizedTest

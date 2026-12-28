@@ -18,7 +18,6 @@ package org.springframework.ai.agent.tools;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
 
@@ -27,14 +26,11 @@ import org.springframework.ai.agent.model.ModelAccessor;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallCompletedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallFailedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallStartedEvent;
-import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.ai.tool.execution.ToolExecutionException;
-import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 import org.springframework.ai.tool.resolution.StaticToolCallbackResolver;
 import org.springframework.ai.tool.resolution.ToolCallbackResolver;
 import org.springframework.ai.tool.support.ToolUtils;
@@ -43,17 +39,14 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 /**
- * The tools of an agent, executing the tool calls requested by its model.
+ * The tools of an agent, executing the tool calls requested by its model, whether the
+ * tool loop is owned by the agent or by a {@code ChatClient}.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
  * @author Christian Tzolov
  */
 public class ToolsContext {
-
-	private static final ToolExecutionExceptionProcessor exceptionProcessor = DefaultToolExecutionExceptionProcessor
-		.builder()
-		.build();
 
 	private final ToolCallbackResolver toolCallbackResolver;
 
@@ -99,61 +92,49 @@ public class ToolsContext {
 	}
 
 	/**
-	 * Return a tool callback running the calls of the given one through the
-	 * {@link ToolCallInterceptor}s of the run of {@code context}, and publishing its
-	 * {@link ToolEvent events}, for tools executed outside of a {@link ToolsContext}, for
-	 * example by a {@code ChatClient}.
+	 * Execute a call of one of these tools through the {@link ToolCallInterceptor}s of
+	 * the run, publishing its {@link ToolEvent events}. The tool is resolved with the
+	 * name the interceptors proceed with, and gets the attributes of {@code context} if
+	 * it is an {@link AttributeAwareToolCallback}.
 	 * <p>
-	 * The given callback is called with the arguments the interceptors proceed with, a
-	 * tool name changed by an interceptor being ignored.
-	 * @param callback the tool callback to intercept
+	 * Any exception is published as a {@link ToolCallFailedEvent}, then thrown as is,
+	 * including a {@link ToolExecutionException}, thrown by a tool like a {@code @Tool}
+	 * method failing: turning it into a result sent to the model is up to the tool loop.
+	 * @param id the identifier of the tool call requested by the model, if known, only
+	 * given to the events, a blank one being considered as unknown
+	 * @param name the name of the tool, as sent by the model
+	 * @param arguments the arguments of the call, as sent by the model
+	 * @param toolContext the tool context given to the tool, if any
 	 * @param context the context of the agent calling the tool
-	 */
-	public static ToolCallback intercept(ToolCallback callback, ExecutionContext context) {
-		return new InterceptedToolCallback(callback, context);
-	}
-
-	/**
-	 * Execute the given tool call through the {@link ToolCallInterceptor}s of the run,
-	 * publishing its {@link ToolEvent events}. The tool is resolved with the name the
-	 * interceptors proceed with, and gets the attributes of {@code context} if it is an
-	 * {@link AttributeAwareToolCallback}.
-	 * <p>
-	 * A {@link ToolExecutionException}, thrown by a tool like a {@code @Tool} method
-	 * failing, is published as a {@link ToolCallFailedEvent}, then turned into the result
-	 * sent to the model, like a {@code ChatClient} does by default, so the model can
-	 * recover. Other exceptions fail the call.
+	 * @return the result of the call, as returned by the interceptors
 	 * @throws IllegalStateException if no tool has the name the interceptors proceed with
 	 */
-	public ToolResult executeToolCall(ToolCall toolCall, ExecutionContext context) {
+	public String executeToolCall(@Nullable String id, String name, String arguments, @Nullable ToolContext toolContext,
+			ExecutionContext context) {
 		String path = context.getPath();
 		// Some model providers supply no id, which Spring AI can turn into an empty one
-		@Nullable String id = StringUtils.hasText(toolCall.id()) ? toolCall.id() : null;
-		context.getPipeline().publish(new ToolCallStartedEvent(path, id, toolCall.name(), toolCall.arguments()));
+		@Nullable String eventId = StringUtils.hasText(id) ? id : null;
+		context.getPipeline().publish(new ToolCallStartedEvent(path, eventId, name, arguments));
 		String result;
 		try {
 			result = context.getPipeline()
-				.intercept(ToolCallInterceptor.class, this::call)
-				.proceed(toolCall.name(), toolCall.arguments(), context);
+				.intercept(ToolCallInterceptor.class,
+						(toolName, toolInput, ctx) -> call(toolName, toolInput, toolContext, ctx))
+				.proceed(name, arguments, context);
 		}
 		catch (RuntimeException ex) {
-			context.getPipeline().publish(new ToolCallFailedEvent(path, id, toolCall.name(), toolCall.arguments(), ex));
-			if (ex instanceof ToolExecutionException toolEx) {
-				return new ToolResult(toolCall, exceptionProcessor.process(toolEx));
-			}
+			context.getPipeline().publish(new ToolCallFailedEvent(path, eventId, name, arguments, ex));
 			throw ex;
 		}
-		context.getPipeline()
-			.publish(new ToolCallCompletedEvent(path, id, toolCall.name(), toolCall.arguments(), result));
-		return new ToolResult(toolCall, result);
+		context.getPipeline().publish(new ToolCallCompletedEvent(path, eventId, name, arguments, result));
+		return result;
 	}
 
-	private String call(String name, String arguments, ExecutionContext context) {
+	private String call(String name, String arguments, @Nullable ToolContext toolContext, ExecutionContext context) {
 		ToolCallback tcb = this.toolCallbackResolver.resolve(name);
 		if (tcb == null) {
 			throw new IllegalStateException("Tool Callback could not be resolved: " + name);
 		}
-		ToolContext toolContext = new ToolContext(Map.of());
 		return (tcb instanceof AttributeAwareToolCallback callback
 				? callback.call(arguments, toolContext, new ContextAttributes(context))
 				: tcb.call(arguments, toolContext));
