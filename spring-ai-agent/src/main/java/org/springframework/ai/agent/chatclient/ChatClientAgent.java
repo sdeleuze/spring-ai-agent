@@ -89,7 +89,7 @@ import org.springframework.util.Assert;
  * <li>Per-call {@link ChatOptions} are not restored, so a tool only provided there can
  * not be executed.</li>
  * <li>The tool calls are read from the checkpoint, so end users must not have write
- * access to the checkpoint store.</li>
+ * access to the checkpoints.</li>
  * </ul>
  *
  * <p>

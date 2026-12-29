@@ -42,8 +42,8 @@ import org.springframework.core.ParameterizedTypeReference;
  * payload converter} and {@link ConvertingAgentBuilder#resumeValueConverter(BiFunction)
  * resume value converter}, which have simple defaults.
  * <p>
- * The delegate runs as a subagent, so run-level features, like a
- * {@code CheckpointFeature} making it resumable, are enabled on this agent.
+ * The delegate runs as a subagent, so run-level features, like a {@code SessionFeature}
+ * making it resumable with checkpointing enabled, are enabled on this agent.
  *
  * @param <I> the input type of the delegate
  * @param <O> the output type of the delegate
