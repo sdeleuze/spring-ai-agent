@@ -470,7 +470,8 @@ public class ExecutionContext {
 	 * belongs to. It is saved in the {@link ResumeState} of this level, so that the node
 	 * running a subgraph or a subagent gets its input back when resuming.
 	 * @return the input, or {@code null} if not set, which is the case of the root
-	 * context of a run that is resuming, and of the one of a subagent
+	 * context of a run started by a resume call, like
+	 * {@link Agent#resumeResult(RunIdentification, Object)}, and of the one of a subagent
 	 * {@link Agent#resumeNestedResult(ExecutionContext, String, ExecutionContextPropagation, Object)
 	 * resumed} without input
 	 */

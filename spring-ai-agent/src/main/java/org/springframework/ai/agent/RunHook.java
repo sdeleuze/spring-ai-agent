@@ -48,7 +48,8 @@ public interface RunHook extends AgentHook {
 	 * <p>
 	 * Those attributes and the resume value of the run are not set yet, so they are not
 	 * available to this method, nor to {@link #onRunFailure} when a run hook or the
-	 * initialization fails.
+	 * initialization fails. The {@link ExecutionContext#getInputValue() input} is, and is
+	 * {@code null} when the run is started by a resume call.
 	 * @param context the root context of the run
 	 */
 	default void onRunStart(ExecutionContext context) {

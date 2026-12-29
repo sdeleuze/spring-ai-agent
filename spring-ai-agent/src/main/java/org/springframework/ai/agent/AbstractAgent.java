@@ -224,6 +224,7 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 	private AgentRunResult<O> doInvoke(@Nullable I input, RunIdentification runIdentification, @Nullable Object value,
 			ExecutionPipeline runPipeline, boolean modelStreaming) {
 		ExecutionContext rootContext = createRootContext(runIdentification, runPipeline, modelStreaming);
+		rootContext.setInputValue(input);
 		return RunLifecycle.execute(rootContext, input, context -> {
 			// Without input, the run resumes from the state restored by the features
 			Assert.state(input != null || (context.hasResumeState() && value != null),
@@ -232,7 +233,6 @@ public abstract class AbstractAgent<I, O> implements Agent<I, O> {
 				context.setResumeValue(value);
 			}
 			context.setAttributes(this.attributes);
-			context.setInputValue(input);
 		}, context -> executeOrResume(input, context));
 	}
 
