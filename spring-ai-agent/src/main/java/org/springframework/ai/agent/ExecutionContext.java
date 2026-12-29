@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.conversation.Conversation;
@@ -516,8 +517,8 @@ public class ExecutionContext {
 	}
 
 	/**
-	 * Consume a pending state of the given type and restore its conversation, storage,
-	 * and usage, if present.
+	 * Consume a pending state of the given type and restore its conversation, if it holds
+	 * one, storage, and usage, if present.
 	 * <p>
 	 * The {@link ParentResumeState#getChild() child state}, the one of the next nesting
 	 * level, becomes the pending state, transferred to the next nested context, of a
@@ -558,7 +559,10 @@ public class ExecutionContext {
 	}
 
 	private void restoreFrom(ResumeState state) {
-		this.conversation.restoreFrom(getJsonMapper(), state.getSerializedConversation());
+		List<JsonNode> serializedConversation = state.getSerializedConversation();
+		if (serializedConversation != null) {
+			this.conversation.restoreFrom(getJsonMapper(), serializedConversation);
+		}
 		this.storage.restoreFrom(state.getSerializedStorage());
 		Usage restoredUsage = state.getUsage();
 		if (restoredUsage != null) {

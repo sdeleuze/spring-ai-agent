@@ -50,7 +50,8 @@ public class ParentResumeState extends ResumeState {
 	/**
 	 * Create the resume state of a level running a subagent or a subgraph.
 	 * @param serializedConversation the serialized conversation of the context of this
-	 * level
+	 * level, or {@code null} if it is held elsewhere, see
+	 * {@link #getSerializedConversation()}
 	 * @param serializedStorage the serialized storage of the context of this level
 	 * @param usage the {@link ExecutionContext#getUsage() usage} of the context of this
 	 * level, if any
@@ -60,7 +61,7 @@ public class ParentResumeState extends ResumeState {
 	 * @param child the resume state of the next nesting level
 	 */
 	@JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
-	public ParentResumeState(@JsonProperty("serializedConversation") List<JsonNode> serializedConversation,
+	public ParentResumeState(@JsonProperty("serializedConversation") @Nullable List<JsonNode> serializedConversation,
 			@JsonProperty("serializedStorage") Map<String, JsonNode> serializedStorage,
 			@JsonProperty("usage") @JsonDeserialize(as = DefaultUsage.class) @Nullable Usage usage,
 			@JsonProperty("serializedInputValue") JsonNode serializedInputValue,
