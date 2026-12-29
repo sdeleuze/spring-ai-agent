@@ -20,113 +20,115 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 
-import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.Feature;
-import org.springframework.ai.agent.RunHook;
 import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.conversation.Conversation;
 import org.springframework.ai.agent.conversation.ConversationInterceptor;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.session.CreateSessionRequest;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.session.compaction.CompactionStrategy;
 import org.springframework.ai.session.compaction.CompactionTrigger;
 import org.springframework.util.Assert;
 
 /**
- * {@link Feature} that persists the main {@link Conversation} in a
+ * {@link Feature} that keeps the main {@link Conversation} in a session of a
  * {@link SessionService}.
  *
  * <p>
  * Runs with the same {@link RunIdentification#sessionId() session identifier} continue
- * the conversation. Restores or creates the session at run start, then persists the
- * messages of the run and applies configured compaction once it completes.
+ * the conversation. The session is restored, or created, when a run starts, and the
+ * messages of the run are appended to it, in a single write, once it completes: a run
+ * that fails or is interrupted leaves it unchanged. The messages of concurrent runs on
+ * the same session are all kept, in the order the runs complete.
+ *
+ * <p>
+ * The conversation can be compacted after each completed run, see
+ * {@link Builder#compaction}. Failing to do so does not fail the run.
  *
  * <p>
  * Conversation updates must be append-only. The private conversations of subagents and
  * agent system instructions are not persisted.
  *
  * <p>
- * Enable it on the top-level agent: invoking a subagent with this feature enabled fails,
- * since its run hooks would not be invoked.
+ * Enable exactly one instance on the top-level agent: invoking a subagent with this
+ * feature enabled fails, since its run hooks would not be invoked.
  *
  * @author Eric Bottard
  * @author Sebastien Deleuze
  * @author Christian Tzolov
- * @see ConversationInterceptor
  */
-public class SessionFeature implements Feature, RunHook, ConversationInterceptor {
+public final class SessionFeature implements Feature {
 
 	private final SessionService sessionService;
 
-	private final @Nullable CompactionTrigger trigger;
+	private final @Nullable CompactionRunHook compactionHook;
 
-	private final @Nullable CompactionStrategy strategy;
-
-	/**
-	 * Keep conversations in the given service, without compaction.
-	 */
-	public SessionFeature(SessionService sessionService) {
-		Assert.notNull(sessionService, "sessionService must not be null");
-		this.sessionService = sessionService;
-		this.trigger = null;
-		this.strategy = null;
+	private SessionFeature(Builder builder) {
+		this.sessionService = builder.sessionService;
+		this.compactionHook = builder.compactionHook;
 	}
 
 	/**
-	 * Keep conversations in the given service, compacted with {@code strategy} after each
-	 * run when {@code trigger} says so.
+	 * Create a builder for a feature keeping conversations in the given service.
 	 */
-	public SessionFeature(SessionService sessionService, CompactionTrigger trigger, CompactionStrategy strategy) {
-		Assert.notNull(sessionService, "sessionService must not be null");
-		Assert.notNull(trigger, "trigger must not be null");
-		Assert.notNull(strategy, "strategy must not be null");
-		this.sessionService = sessionService;
-		this.trigger = trigger;
-		this.strategy = strategy;
+	public static Builder builder(SessionService sessionService) {
+		return new Builder(sessionService);
 	}
 
 	@Override
 	public void install(ExecutionPipeline.Builder pipeline) {
-		pipeline.installHook(this);
-		pipeline.installInterceptor(this);
+		pipeline.installInterceptor((ConversationInterceptor) SessionFeature::appendOnly);
+		pipeline.installHook(new ConversationRunHook(this.sessionService));
+		if (this.compactionHook != null) {
+			// Invoked after the hook storing the messages of the run
+			pipeline.installHook(this.compactionHook);
+		}
 	}
 
-	@Override
-	public List<Message> aroundUpdate(Joinpoint jp, List<Message> oldMessages, List<Message> newMessages,
-			RunIdentification runId) {
+	private static List<Message> appendOnly(ConversationInterceptor.Joinpoint jp, List<Message> oldMessages,
+			List<Message> newMessages, RunIdentification runId) {
+		List<Message> messages = jp.proceed(oldMessages, newMessages, runId);
 		Assert.state(
-				newMessages.size() >= oldMessages.size()
-						&& newMessages.subList(0, oldMessages.size()).equals(oldMessages),
+				messages.size() >= oldMessages.size() && messages.subList(0, oldMessages.size()).equals(oldMessages),
 				"Only appending messages to a conversation kept in a session is supported");
-		return jp.proceed(oldMessages, newMessages, runId);
+		return messages;
 	}
 
-	@Override
-	public void onRunStart(ExecutionContext context) {
-		String sessionId = context.getRunId().sessionId();
-		if (this.sessionService.findById(sessionId) == null) {
-			this.sessionService.create(CreateSessionRequest.builder().id(sessionId).build());
-		}
-		else {
-			context.getConversation().reset(this.sessionService.getActiveMessages(sessionId));
-		}
-	}
+	/**
+	 * Builder for {@link SessionFeature}.
+	 */
+	public static final class Builder {
 
-	@Override
-	public void onRunCompletion(Object output, ExecutionContext context) {
-		String sessionId = context.getRunId().sessionId();
-		int stored = this.sessionService.getActiveMessages(sessionId).size();
-		List<Message> messages = context.getConversation().getMessages();
-		Assert.state(messages.size() >= stored,
-				() -> "Session '%s' was changed by another run while run %s was executing".formatted(sessionId,
-						context.getRunId()));
-		messages.subList(stored, messages.size())
-			.forEach(message -> this.sessionService.appendMessage(sessionId, message));
-		if (this.trigger != null && this.strategy != null) {
-			this.sessionService.compact(sessionId, this.trigger, this.strategy);
+		private final SessionService sessionService;
+
+		private @Nullable CompactionRunHook compactionHook;
+
+		private Builder(SessionService sessionService) {
+			Assert.notNull(sessionService, "sessionService must not be null");
+			this.sessionService = sessionService;
 		}
+
+		/**
+		 * Compact the conversation of the session after each completed run. There is no
+		 * compaction by default.
+		 * @param trigger decides whether the conversation is compacted
+		 * @param strategy compacts the conversation
+		 */
+		public Builder compaction(CompactionTrigger trigger, CompactionStrategy strategy) {
+			Assert.notNull(trigger, "trigger must not be null");
+			Assert.notNull(strategy, "strategy must not be null");
+			this.compactionHook = new CompactionRunHook(this.sessionService, trigger, strategy);
+			return this;
+		}
+
+		/**
+		 * Create the feature.
+		 */
+		public SessionFeature build() {
+			return new SessionFeature(this);
+		}
+
 	}
 
 }

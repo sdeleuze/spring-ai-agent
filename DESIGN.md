@@ -369,7 +369,7 @@ Graph<Trip, String> graph = Graph.sequence(AgentNodes.subAgent("plan", planner))
 ```java
 Agent<List<Part<?>>, List<Artifact>> a2aPlanner = ConvertingAgent.builder(planner)  // Agent<Trip, Itinerary>
     .enable(new CheckpointFeature())       // tasks asking for input are resumed
-    .enable(new SessionFeature(sessionService))  // conversation kept per A2A contextId
+    .enable(SessionFeature.builder(sessionService).build())  // conversation kept per A2A contextId
     .build();
 AgentExecutor executor = AgentExecutorAdapter.builder(a2aPlanner).build();  // given to the A2A SDK request handler
 ```

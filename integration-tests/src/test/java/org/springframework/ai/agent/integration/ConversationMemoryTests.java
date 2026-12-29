@@ -68,8 +68,9 @@ class ConversationMemoryTests {
 			.reply("You did not mention any city");
 		// Compaction keeps the last turn once a session holds more than one
 		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
-			.enable(new SessionFeature(this.sessions, new TurnCountTrigger(1),
-					WindowCompactionStrategy.builder().lastTurns(1).build()))
+			.enable(SessionFeature.builder(this.sessions)
+				.compaction(new TurnCountTrigger(1), WindowCompactionStrategy.builder().lastTurns(1).build())
+				.build())
 			.build();
 
 		agent.result("I am planning a trip to Paris in October.", RunIdentification.forSession("trip-1"));
@@ -94,7 +95,7 @@ class ConversationMemoryTests {
 		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Nice to meet you, Alice")
 			.reply("Your name is Alice");
 		Agent<String, String> agent = ChatClientAgent.builder(ChatClient.create(chatModel))
-			.enable(new SessionFeature(this.sessions))
+			.enable(SessionFeature.builder(this.sessions).build())
 			.build();
 
 		agent.result("My name is Alice. Remember it.", RunIdentification.forSession("chat-1"));
