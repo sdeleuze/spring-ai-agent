@@ -57,7 +57,7 @@ public class ResumeState {
 	/**
 	 * The serialized {@link ExecutionContext#getConversation() conversation}.
 	 */
-	private final List<JsonNode> serializedConversation;
+	private final @Nullable List<JsonNode> serializedConversation;
 
 	/**
 	 * The serialized {@link ExecutionContext#getStorage() storage}.
@@ -75,7 +75,8 @@ public class ResumeState {
 	/**
 	 * Create a resume state.
 	 * @param serializedConversation the serialized conversation of the context of this
-	 * level
+	 * level, or {@code null} if it is held elsewhere, see
+	 * {@link #getSerializedConversation()}
 	 * @param serializedStorage the serialized storage of the context of this level
 	 * @param usage the {@link ExecutionContext#getUsage() usage} of the context of this
 	 * level, if any
@@ -83,7 +84,7 @@ public class ResumeState {
 	 * JSON {@code null} if it has none, see {@link #getSerializedInputValue()}
 	 */
 	@JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
-	public ResumeState(@JsonProperty("serializedConversation") List<JsonNode> serializedConversation,
+	public ResumeState(@JsonProperty("serializedConversation") @Nullable List<JsonNode> serializedConversation,
 			@JsonProperty("serializedStorage") Map<String, JsonNode> serializedStorage,
 			@JsonProperty("usage") @JsonDeserialize(as = DefaultUsage.class) @Nullable Usage usage,
 			@JsonProperty("serializedInputValue") JsonNode serializedInputValue) {
@@ -95,9 +96,13 @@ public class ResumeState {
 
 	/**
 	 * Return the serialized {@link ExecutionContext#getConversation() conversation} of
-	 * the context of this level.
+	 * the context of this level, or {@code null} if it is held elsewhere: by the feature
+	 * storing this state, like in a session, or by the parent level for a subgraph.
+	 * <p>
+	 * The conversation of the context is then left as is when resuming, since it is
+	 * restored separately, and can have changed since this state was created.
 	 */
-	public List<JsonNode> getSerializedConversation() {
+	public @Nullable List<JsonNode> getSerializedConversation() {
 		return this.serializedConversation;
 	}
 

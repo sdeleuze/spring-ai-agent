@@ -30,6 +30,7 @@ The terms are aligned with the [turn status](https://spring-ai-community.github.
   The conversation and storage of the context are then enough to resume the turn: the name of a step, like the one of a graph node, `tool-call-request` or `tool-round`, only tells hooks and listeners what completed, and is not unique.
 - **Resume state**: a checkpoint, the chain of the states of the nested contexts of the run, from the root one to the innermost one, see `ResumeState`.
   Each level but the innermost one is a `ParentResumeState`, naming the nested context its child resumes in, like the graph node running a subagent.
+  A level can omit its conversation when it is held elsewhere: by a session for the main one, or by the parent level for a subgraph.
 
 ## Agents
 

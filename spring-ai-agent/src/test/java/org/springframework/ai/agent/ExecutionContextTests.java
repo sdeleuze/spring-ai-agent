@@ -27,6 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.node.IntNode;
 import tools.jackson.databind.node.NullNode;
 
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
@@ -234,6 +235,21 @@ class ExecutionContextTests {
 		assertThatIllegalStateException().isThrownBy(() -> context.restoreResumeState(OtherResumeState.class))
 			.withMessageStartingWith("The resume state of the context at path '' of run")
 			.withMessageContaining("is a ResumeState, not a OtherResumeState");
+	}
+
+	@Test
+	void restoreAResumeStateWithoutConversation() {
+		ExecutionContext context = TestContexts.root();
+		context.getConversation().reset(List.of(new UserMessage("hello")));
+		context.setResumeState(new ParentResumeState(null, Map.of(), null, NullNode.instance, "subgraph",
+				new ResumeState(null, Map.of(SPENT.name(), IntNode.valueOf(3)), null, NullNode.instance)));
+
+		context.restoreResumeState(ResumeState.class);
+		ExecutionContext subgraph = context.nested("subgraph");
+		subgraph.restoreResumeState(ResumeState.class);
+
+		assertThat(context.getConversation().getMessages()).extracting(Message::getText).containsExactly("hello");
+		assertThat(subgraph.getStorage().get(SPENT)).isEqualTo(3);
 	}
 
 	@Test
