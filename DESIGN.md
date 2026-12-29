@@ -26,7 +26,7 @@ The terms are aligned with the [turn status](https://spring-ai-community.github.
   A subagent runs a turn nested in the one of its parent.
 - **Tool round**: a tool call request of the model and the results of its tool calls.
 - **Step**: a part of a turn ending at a point the turn can be resumed from, like a completed graph node, a tool call request or a completed tool round of a `ChatClientAgent`, or an A2A task asking for input.
-  Agents report the end of each step with `ExecutionContext#reportTurnProgress(step)`, which invokes the `TurnHook`s, like the one of the `CheckpointFeature` saving a checkpoint, then publishes a `TurnProgressedEvent`.
+  Agents report the end of each step with `ExecutionContext#reportTurnProgress(step)`, which invokes the `TurnHook`s, like the one of the `SessionFeature` saving a checkpoint, then publishes a `TurnProgressedEvent`.
   The conversation and storage of the context are then enough to resume the turn: the name of a step, like the one of a graph node, `tool-call-request` or `tool-round`, only tells hooks and listeners what completed, and is not unique.
 - **Resume state**: a checkpoint, the chain of the states of the nested contexts of the run, from the root one to the innermost one, see `ResumeState`.
   Each level but the innermost one is a `ParentResumeState`, naming the nested context its child resumes in, like the graph node running a subagent.
@@ -76,7 +76,7 @@ Agent<String, String> agent = GraphAgent.builder(graph).build();
 String answer = agent.result("Weather in Paris?").output();
 ```
 
-- A `RunIdentification` has a **session id**, keying the conversation kept by the `SessionFeature`, and a **run id**, keying the checkpoints of the `CheckpointFeature`.
+- A `RunIdentification` has a **session id**, keying the conversation kept by the `SessionFeature`, and a **run id**, keying its [checkpoints](#durability-and-human-in-the-loop).
   Both are generated when not given.
 - **`AbstractAgent<I, O>`** is the base class of the agents.
 - **`ChatClientAgent`** sends the whole conversation followed by its input through the client, and appends to the conversation like a `ModelExecutionContext`: the input once the model requests tool calls, then each complete tool round, and the final reply once the client responded, with the input if no tool call was requested.
@@ -282,11 +282,11 @@ Node<String, String> pack = AgentNodes.subAgent("pack", packer, propagation);
 - **The parent conversation and attributes are never touched while the subagent runs**: overridden attributes are set on the nested context only, and only `DELEGATED` writes to the parent conversation, on completion.
   The propagation is applied again when a run resumes inside the subagent.
   Messages are handed over to and from subagents without their `ReasoningPart`s, which some providers bind to the agent they were produced for.
-- **Only the main conversation** goes through the `ConversationInterceptor`s and is kept by the `SessionFeature`: private conversations are neither persisted by the session nor compacted.
+- **Only the main conversation** goes through the `ConversationInterceptor`s and is kept by the `SessionFeature`: private conversations are neither part of the one of the session nor compacted, only held by the checkpoints taken inside their subagent.
   Their messages are still published as `MessageEvent`s, with `mainConversation()` false, on the path of the subagent, while the exchange appended by `DELEGATED` is published on the path of the parent, and is the only part of the subagent that can be in `AgentRun#messages()`.
 - **Events.** A subagent publishes `Agent*Event`s, not `Run*Event`s, within the `Node*Event`s or `ToolCall*Event`s of its parent, to the listeners and event stream of the outer run.
 - **Features.** The ones of the subagent apply during its invocation, within the ones of the outer agents.
-  A subagent has no run of its own, so invoking one whose features install `RunHook`s, like `SessionFeature` or `CheckpointFeature`, fails with an `IllegalStateException` instead of silently ignoring them: these features are enabled on the top-level agent.
+  A subagent has no run of its own, so invoking one whose features install `RunHook`s, like the `SessionFeature`, fails with an `IllegalStateException` instead of silently ignoring them: such features are enabled on the top-level agent.
 - **Failure and interruption.** An exception fails the node or tool call of the parent.
   An interrupt reaches the caller of the top-level agent, and resuming re-enters the subagent.
 
@@ -346,11 +346,13 @@ Graph<Trip, String> graph = Graph.sequence(AgentNodes.subAgent("plan", planner))
 
 - **Client.** It uses the JSON-RPC transport by default, customized with `configureClient(..)`, and waits 5 minutes for the task to end, or the `timeout(..)` of the builder.
   It calls the remote agent with streaming when the run streams its model responses, like with `run(..)`, and with a blocking call otherwise.
-- **Human in the loop.** A task asking for input or authentication interrupts the run with an `InteractionRequiredException`, whose payload is the text of the status message, after saving a checkpoint, so `CheckpointFeature` must be enabled on the top-level agent.
+- **Human in the loop.** A task asking for input or authentication interrupts the run with an `InteractionRequiredException`, whose payload is the text of the status message, after saving a checkpoint, so a `SessionFeature` with checkpointing must be enabled on the top-level agent.
   Resuming the run sends the resume value to the same task.
 
   ```java
-  Agent<Trip, String> agent = GraphAgent.builder(graph).enable(new CheckpointFeature()).build();
+  Agent<Trip, String> agent = GraphAgent.builder(graph)
+      .enable(SessionFeature.builder(sessionService).checkpointing(true).build())
+      .build();
   try {
       agent.result(trip, runId);
   }
@@ -368,16 +370,19 @@ Graph<Trip, String> graph = Graph.sequence(AgentNodes.subAgent("plan", planner))
 
 ```java
 Agent<List<Part<?>>, List<Artifact>> a2aPlanner = ConvertingAgent.builder(planner)  // Agent<Trip, Itinerary>
-    .enable(new CheckpointFeature())       // tasks asking for input are resumed
-    .enable(SessionFeature.builder(sessionService).build())  // conversation kept per A2A contextId
+    .enable(SessionFeature.builder(sessionService)  // conversation kept per A2A contextId
+        .checkpointing(true)                        // tasks asking for input are resumed
+        .build())
     .build();
 AgentExecutor executor = AgentExecutorAdapter.builder(a2aPlanner).build();  // given to the A2A SDK request handler
 ```
 
 - **Conversions.** By default, a single `TextPart` is converted to a `String` input and a single `DataPart` to the input type, while a `String` output becomes an artifact with a `TextPart`, a `List` one artifact per element, and any other value an artifact with a `DataPart`.
   `inputConverter(..)`, `outputConverter(..)` and `outputElementConverter(..)` replace them.
-- **Human in the loop.** An interruption of the agent moves the task to input-required, with its payload converted to parts by the `interruptionPayloadConverter(..)`, and the next message of the task resumes the run with its parts converted by the `resumeValueConverter(..)`, which requires a `CheckpointFeature`.
-- **Features.** The wrapped agent runs as a subagent, so the run-level features, like `CheckpointFeature` and `SessionFeature`, are enabled on the `ConvertingAgent`.
+- **Human in the loop.** An interruption of the agent moves the task to input-required, with its payload converted to parts by the `interruptionPayloadConverter(..)`, and the next message of the task resumes the run with its parts converted by the `resumeValueConverter(..)`, which requires a `SessionFeature` with checkpointing.
+  A session then has [one run at a time](#durability-and-human-in-the-loop), so an A2A context has one task at a time: a task sent while another one of its context is working or waiting for input fails.
+  Cancelling a task waiting for input does not free its session, whose question must be abandoned.
+- **Features.** The wrapped agent runs as a subagent, so the run-level features, like the `SessionFeature`, are enabled on the `ConvertingAgent`.
 - **Task.** Every call is handled as a task, completed with the artifacts of the output, or failed when the run fails, and cancelling the task cancels the run.
 
 ### Serving an agent with Spring Boot
@@ -414,14 +419,14 @@ A **`Feature`** installs into the `ExecutionPipeline` of an agent, with `install
 | [Interceptors](#interceptors) (`AgentInterceptor<J>`) | Wrap operations, change their arguments or result, retry or skip them | Inline, fail-fast, the last installed outermost, the ones of a parent outermost |
 | [Listeners](#listeners) (`AgentListener<E>`) | Logging, tracing, metrics, user interfaces, evaluation | Asynchronous, with the event only, failures logged and isolated |
 
-A feature can implement the interfaces it needs and install itself, like `CheckpointFeature implements Feature, RunHook, TurnHook`.
+A feature can implement the interfaces it needs and install itself, like an `AuditFeature implements Feature, RunHook, TurnHook`.
 It is enabled with `.enable(feature)` on an agent builder, or a lambda: `.enable(pipeline -> pipeline.installHook(..).installInterceptor(..))`.
 The `.hook(..)`, `.listener(..)` and `.interceptor(..)` builder shortcuts enable a single one.
 
 | Feature | Extension points |
 | --- | --- |
-| `SessionFeature` | `RunHook#onRunStart` restores the conversation of the session, a `ConversationInterceptor` only allows appending to it, and `RunHook#onRunCompletion` appends the messages of the run to it, compacting it if configured |
-| `CheckpointFeature` | `RunHook#onRunStart` restores the latest checkpoint, `TurnHook#onTurnProgress` saves one at the end of each [step](#vocabulary), like a completed graph node, or a tool call request or completed tool round of a `ChatClientAgent`, and `RunHook#onRunCompletion` deletes them |
+| `SessionFeature` | `RunHook#onRunStart` restores the conversation of the session, a `ConversationInterceptor` only allows appending to it, and `RunHook#onRunCompletion` appends the messages of the run to it, then compacts it if configured |
+| `SessionFeature` with checkpointing | `RunHook#onRunStart` starts a turn of the session and also restores the latest checkpoint of the run, `TurnHook#onTurnProgress` appends the messages of each [step](#vocabulary) with a checkpoint, and the other `RunHook` callbacks end the turn as completed, failed, cancelled or waiting for an answer |
 
 **Events** are immutable records implementing `AgentEvent`, an open interface, carrying a `path()`, typically the one of their context, published once with `context.getPipeline().publish(event)`.
 Each listener interface routes the events of its concern to its methods with `instanceof` checks, so a concern added by another module follows the same pattern without changing the core.
@@ -496,11 +501,29 @@ They must be thread-safe, since they run concurrently within [parallel branches]
 
 ## Durability and human in the loop
 
-- **`CheckpointFeature`** saves a checkpoint at the end of each step, with an `InMemoryCheckpointStore` or a `FileCheckpointStore`.
-  Running the same `RunIdentification` again after a crash resumes after the last completed step, inside subgraphs and subagents included.
-  The checkpoints of a run are deleted once it completes.
+- **Conversation memory**: the `SessionFeature` keeps the main conversation in a `SessionService`, keyed by the session id, optionally compacted after each completed run.
+  By default, the messages of a run are appended once it completes, in a single write, so a run that fails or is interrupted leaves the session unchanged, and cannot be resumed.
+  The messages of concurrent runs on the same session are all kept, in the order the runs complete.
+- **Checkpointing** stores each step of a run in the same session when it completes, in a single write made of its messages and of a checkpoint.
+
+  ```java
+  SessionFeature.builder(sessionService).checkpointing(true).build()
+  ```
+
+  Running the same `RunIdentification` again after a failure, a cancellation or a crash resumes after the last completed step, inside subgraphs and subagents included, its input being ignored.
+  The messages of the completed steps of a failed run stay in the conversation, even if it is never resumed.
   An interrupted run resumes from its last checkpoint, executing again the step that interrupted it, so it can only be resumed if a graph node completed, or the model of a `ChatClientAgent` requested tool calls, before the interruption.
-  The tool calls to execute are read from the checkpoint, so end users must not have write access to the checkpoint store.
+- **Checkpoints** are `AGENT.CHECKPOINT` events of the session log, so they are as durable as the session repository, like the JDBC one.
+  The newest one of the session decides what to resume: a completed run writes one without a state, so running it again starts from scratch.
+  They do not repeat the main conversation, held by the session, but one taken inside a subagent holds its whole private conversation, and they stay in the log once the run completed.
+  The tool calls to execute are read from them, so end users must not have write access to the session.
+- **One run at a time per session**: with checkpointing, an attempt of a run holds its session from its start to its end.
+  The `TurnService` of Spring AI Session Extensions, which tells the status of a session from any instance of the application, records it as a single turn, whatever the number of [turns](#vocabulary) of its agents.
+  Another run is refused while one executes or waits for the answer to its interruption, a `Question` of kind `SessionFeature.QUESTION_KIND`, and so is an answer sent twice.
+  `TurnService#stop` stops a run from outside: it fails when its current step completes, and can be resumed.
+  A run whose process died, or that failed with an `Error`, holds its session until it is run again with the same `RunIdentification` and its input, which takes over the previous attempt, or until it is stopped.
+  An answer never takes over an attempt that may still execute, so when the process died while resuming, the run must be stopped before sending the answer again.
+  A session waiting for an answer has no turn to stop: to abandon the question, call `TurnService#resume` then `TurnService#end`.
 - **Tool rounds of a `ChatClientAgent`**: each one saves two checkpoints, when the model requests the tool calls, reported by the `ModelCallAdvisor`, and when the round is appended to the conversation, reported by the `CheckpointAdvisor`, so the tools of previous rounds are not executed again.
   A turn resumed with a pending request replays it in place of its first model call: the tool calls are executed as first requested, and the replayed round has no model events and adds no usage.
   All the tool calls of the request are executed, including the ones completed before the interruption, and the first one consuming the resume value gets it.
@@ -511,12 +534,11 @@ They must be thread-safe, since they run concurrently within [parallel branches]
   A [parallel node](#parallel-execution) is atomic: it is executed again as a whole.
 - **Human in the loop**: `AgentNodes.interrupt(..)`, or a tool throwing an `InteractionRequiredException`, pauses the run with a question.
   `result(..)` throws the exception, and an asynchronous run ends with a `RunInterruptedEvent`.
-  `resumeResult(runId, value)` or `resumeRun(runId, value)` resumes it with the answer, even with an agent built again after a restart, given a durable checkpoint store like the `FileCheckpointStore`.
-  The run resumes from its last checkpoint, executing again the step that interrupted it, without its input, which requires a feature calling `ExecutionPipeline.Builder#resumable()` when installed, like `CheckpointFeature`, otherwise an `IllegalStateException` is thrown.
+  `resumeResult(runId, value)` or `resumeRun(runId, value)` resumes it with the answer, even with an agent built again after a restart, given a durable session repository like the JDBC one.
+  The run resumes from its last checkpoint, executing again the step that interrupted it, without its input, which requires a feature calling `ExecutionPipeline.Builder#resumable()` when installed, like a `SessionFeature` with checkpointing, otherwise an `IllegalStateException` is thrown.
   Each agent resuming is invoked with `AbstractAgent#resume(context)` and publishes an `AgentResumedEvent`.
   A subagent resumes when its parent invokes it with `nestedResult(..)` while resuming from the step running it, its input being ignored, or with `resumeNestedResult(..)`, without input and optionally with a value of its own: an agent wrapping another one, like an adapter converting its input and output, uses it to resume the wrapped agent with the resume value converted.
   A run has a single resume value, held by its root context: `ExecutionContext#consumeResumeValue(type)` returns and clears it without converting it, failing with a `ClassCastException` if it is not assignable to the raw type.
-- **Conversation memory**: the `SessionFeature` keeps the main conversation in a `SessionService`, keyed by the session id, optionally compacted.
 - **Iteration budget**: the `GraphWalker.MAX_ITERATIONS` attribute bounds the node executions of an agent, subgraphs and subagents included, to 100 by default, high enough for long tool loops while stopping runaway cycles.
   A subagent can set its own budget, with its builder or, taking precedence, its propagation, but not raise the ones of the agents it runs in: a node execution counts against the budget of every agent it runs in, and executes only while each count is below its budget.
   The counts are restored on resume.
