@@ -22,6 +22,7 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.model.ModelAccessor;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallCompletedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallFailedEvent;
@@ -100,6 +101,10 @@ public class ToolsContext {
 	 * Any exception is published as a {@link ToolCallFailedEvent}, then thrown as is,
 	 * including a {@link ToolExecutionException}, thrown by a tool like a {@code @Tool}
 	 * method failing: turning it into a result sent to the model is up to the tool loop.
+	 * <p>
+	 * An {@link InteractionRequiredException} wrapped in a {@link ToolExecutionException}
+	 * by such a tool is unwrapped before reaching the interceptors, so that it interrupts
+	 * the run instead of being sent to the model.
 	 * @param id the identifier of the tool call requested by the model, if known, only
 	 * given to the events, a blank one being considered as unknown
 	 * @param name the name of the tool, as sent by the model
@@ -108,6 +113,8 @@ public class ToolsContext {
 	 * @param context the context of the agent calling the tool
 	 * @return the result of the call, as returned by the interceptors
 	 * @throws IllegalStateException if no tool has the name the interceptors proceed with
+	 * @throws InteractionRequiredException if the tool or an interceptor interrupts the
+	 * run
 	 */
 	public String executeToolCall(@Nullable String id, String name, String arguments, @Nullable ToolContext toolContext,
 			ExecutionContext context) {
@@ -135,9 +142,19 @@ public class ToolsContext {
 		if (tcb == null) {
 			throw new IllegalStateException("Tool Callback could not be resolved: " + name);
 		}
-		return (tcb instanceof AttributeAwareToolCallback callback
-				? callback.call(arguments, toolContext, new ContextAttributes(context))
-				: tcb.call(arguments, toolContext));
+		try {
+			return (tcb instanceof AttributeAwareToolCallback callback
+					? callback.call(arguments, toolContext, new ContextAttributes(context))
+					: tcb.call(arguments, toolContext));
+		}
+		catch (ToolExecutionException ex) {
+			// @Tool methods and functions wrap what they throw, but an interruption is
+			// not a failure the model can recover from
+			if (ex.getCause() instanceof InteractionRequiredException interruption) {
+				throw interruption;
+			}
+			throw ex;
+		}
 	}
 
 	/**
