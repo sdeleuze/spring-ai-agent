@@ -30,11 +30,11 @@ import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.Feature;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
-import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.graph.ModelGraphAgent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.graph.builtins.ToolCallLoop;
 import org.springframework.ai.agent.model.ModelCallInterceptor;
+import org.springframework.ai.agent.session.SessionFeature;
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.agent.tools.ToolCallInterceptor;
 import org.springframework.ai.chat.client.ChatClient;
@@ -52,6 +52,9 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.session.DefaultSessionService;
+import org.springframework.ai.session.InMemorySessionRepository;
+import org.springframework.ai.session.SessionService;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 
@@ -76,9 +79,9 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
  * The owner's last step runs on its own model, tools, conversation and attributes again:
  * nothing was restored, because a context propagation never modifies the parent context.
  * <p>
- * With the {@link CheckpointFeature} enabled on the owner, a failure of the model of the
- * researcher after its tool round is resumed inside the researcher, without calling its
- * tools again.
+ * With the {@link SessionFeature} and its checkpointing enabled on the owner, a failure
+ * of the model of the researcher after its tool round is resumed inside the researcher,
+ * without calling its tools again.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -141,9 +144,12 @@ class TripPlannerTests {
 		AtomicInteger eventSearches = new AtomicInteger();
 		List<String> roles = new ArrayList<>();
 		List<String> events = new ArrayList<>();
+		SessionService sessions = DefaultSessionService.builder()
+			.sessionRepository(InMemorySessionRepository.builder().build())
+			.build();
 
 		Agent<String, String> owner = owner(ownerModel, researcherModel, packerModel, eventSearches, roles,
-				new CheckpointFeature(), new Reporting(events));
+				SessionFeature.builder(sessions).checkpointing(true).build(), new Reporting(events));
 
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> owner.result("Porto").output())
 			.withStackTraceContaining("simulated outage")

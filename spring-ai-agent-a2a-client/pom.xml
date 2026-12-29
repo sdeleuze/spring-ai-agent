@@ -41,7 +41,7 @@
 		<!-- Makes the interrupted runs resumable -->
 		<dependency>
 			<groupId>org.springframework.experimental.ai</groupId>
-			<artifactId>spring-ai-agent-checkpoint</artifactId>
+			<artifactId>spring-ai-agent-session</artifactId>
 			<version>${project.version}</version>
 			<scope>test</scope>
 		</dependency>

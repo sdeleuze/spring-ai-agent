@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
-package org.springframework.ai.agent.checkpoint;
+package org.springframework.ai.agent.session;
 
-import java.io.File;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,8 +32,9 @@ import java.util.function.Supplier;
 
 import io.spring.streamsource.Source;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
@@ -92,6 +92,8 @@ import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.session.CreateSessionRequest;
+import org.springframework.ai.session.SessionService;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.ai.tool.function.FunctionToolCallback;
@@ -101,16 +103,31 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 /**
+ * How runs resume from the checkpoints kept in their session, with every kind of agent
+ * and at any nesting level.
+ *
  * @author Eric Bottard
  * @author Sebastien Deleuze
  * @author Christian Tzolov
  */
-class CheckpointFeatureTests {
+@ParameterizedClass
+@ValueSource(strings = { "memory", "jdbc" })
+class RunResumptionTests {
 
 	private static final AttributeKey<String> LABEL = AttributeKey.of("label", String.class);
 
 	private static final SerializableStorage.Key<Boolean> VISITED = SerializableStorage.Key.of("visited",
 			Boolean.class);
+
+	@AutoClose
+	private final TestSessionStore store;
+
+	private final SessionService sessions;
+
+	RunResumptionTests(String kind) {
+		this.store = new TestSessionStore(kind);
+		this.sessions = this.store.sessions;
+	}
 
 	@Test
 	void resumesAfterTheLastCompletedNode() {
@@ -147,7 +164,7 @@ class CheckpointFeatureTests {
 			.outputType(Integer.class)
 			.build(g -> g.edge(g.start, repeater).edge(repeater, mayFail).edge(mayFail, g.end));
 
-		GraphAgent<Integer, Integer> agent = GraphAgent.builder(graph).enable(new CheckpointFeature()).build();
+		GraphAgent<Integer, Integer> agent = GraphAgent.builder(graph).enable(checkpointing()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(3).output())
 			.withMessageContaining("simulated failure")
@@ -162,11 +179,8 @@ class CheckpointFeatureTests {
 		assertThat(restoredStorage.get()).contains(new Person("John", "Doe"));
 	}
 
-	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
-	void usageOfAResumedRunIsRestored(String kind, @TempDir File dir) {
-		CheckpointStore checkpointStore = (kind.equals("file") ? new FileCheckpointStore(dir)
-				: new InMemoryCheckpointStore());
+	@Test
+	void usageOfAResumedRunIsRestored() {
 		AtomicBoolean fail = new AtomicBoolean(true);
 		Node<AssistantMessage, String> mayFail = AgentNodes.builder("mayFail")
 			.inputType(AssistantMessage.class)
@@ -186,7 +200,7 @@ class CheckpointFeatureTests {
 		ScriptedChatModel chatModel = new ScriptedChatModel().usage(10, 5).reply("Sunny in Paris");
 		// A new agent after the crash, as after a restart of the application
 		Supplier<Agent<String, String>> agents = () -> ModelGraphAgent.builder(graph, chatModel)
-			.enable(new CheckpointFeature(checkpointStore))
+			.enable(checkpointing())
 			.build();
 		RunException e = assertThatExceptionOfType(RunException.class)
 			.isThrownBy(() -> agents.get().result("Weather in Paris?"))
@@ -204,11 +218,8 @@ class CheckpointFeatureTests {
 			.containsExactly("Weather in Paris?", "Sunny in Paris");
 	}
 
-	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
-	void decimalsOfANodeOutputAreRestored(String kind, @TempDir File dir) {
-		CheckpointStore checkpointStore = (kind.equals("file") ? new FileCheckpointStore(dir)
-				: new InMemoryCheckpointStore());
+	@Test
+	void decimalsOfANodeOutputAreRestored() {
 		Quote expected = new Quote(new BigDecimal("0.123456789012345678"), new BigDecimal("19.90"));
 		AtomicBoolean fail = new AtomicBoolean(true);
 		Node<String, Quote> quote = AgentNodes.builder("quote")
@@ -227,7 +238,7 @@ class CheckpointFeatureTests {
 			})
 			.build();
 		Agent<String, Quote> agent = GraphAgent.builder(Graph.sequence(quote).then(pay).build())
-			.enable(new CheckpointFeature(checkpointStore))
+			.enable(checkpointing())
 			.build();
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("book")).actual();
 
@@ -236,11 +247,8 @@ class CheckpointFeatureTests {
 		assertThat(agent.result("book", e.getRunId()).output()).isEqualTo(expected);
 	}
 
-	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
-	void doublesOfAMapNodeOutputAreRestoredAsDoubles(String kind, @TempDir File dir) {
-		CheckpointStore checkpointStore = (kind.equals("file") ? new FileCheckpointStore(dir)
-				: new InMemoryCheckpointStore());
+	@Test
+	void doublesOfAMapNodeOutputAreRestoredAsDoubles() {
 		ParameterizedTypeReference<Map<String, Object>> mapType = new ParameterizedTypeReference<>() {
 		};
 		AtomicBoolean fail = new AtomicBoolean(true);
@@ -260,7 +268,7 @@ class CheckpointFeatureTests {
 			})
 			.build();
 		Agent<String, Double> agent = GraphAgent.builder(Graph.sequence(evaluate).then(readScore).build())
-			.enable(new CheckpointFeature(checkpointStore))
+			.enable(checkpointing())
 			.build();
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("text")).actual();
 
@@ -269,11 +277,8 @@ class CheckpointFeatureTests {
 		assertThat(agent.result("text", e.getRunId()).output()).isEqualTo(0.85);
 	}
 
-	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
-	void snapshotsOfACompletedRunAreDeleted(String kind, @TempDir File dir) {
-		CheckpointStore checkpointStore = (kind.equals("file") ? new FileCheckpointStore(dir)
-				: new InMemoryCheckpointStore());
+	@Test
+	void completedRunHasNoSnapshot() {
 		AtomicInteger counter = new AtomicInteger();
 		AtomicBoolean fail = new AtomicBoolean(true);
 		Node<Integer, Integer> count = step("count", n -> n + counter.incrementAndGet());
@@ -288,15 +293,15 @@ class CheckpointFeatureTests {
 				.inputType(Integer.class)
 				.outputType(Integer.class)
 				.build(g -> g.edge(g.start, count).edge(count, mayFail).edge(mayFail, g.end)))
-			.enable(new CheckpointFeature(checkpointStore))
+			.enable(checkpointing())
 			.build();
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(0).output())
 			.actual();
-		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isNotNull();
+		assertThat(snapshot(e.getRunId())).isNotNull();
 
 		fail.set(false);
 		assertThat(agent.result(0, e.getRunId()).output()).isEqualTo(1);
-		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isNull();
+		assertThat(snapshot(e.getRunId())).isNull();
 
 		// Running the completed run again starts from scratch
 		assertThat(agent.result(0, e.getRunId()).output()).isEqualTo(2);
@@ -329,8 +334,7 @@ class CheckpointFeatureTests {
 			.inputType(String.class)
 			.outputType(String.class)
 			.build(g -> g.edge(g.start, research).edge(research, g.end));
-		CheckpointStore checkpointStore = new InMemoryCheckpointStore();
-		Agent<String, String> agent = GraphAgent.builder(graph).enable(new CheckpointFeature(checkpointStore)).build();
+		Agent<String, String> agent = GraphAgent.builder(graph).enable(checkpointing()).build();
 		RunException e = assertThatExceptionOfType(RunException.class)
 			.isThrownBy(() -> agent.result("Weather in Paris?"))
 			.actual();
@@ -391,7 +395,7 @@ class CheckpointFeatureTests {
 
 		List<String> entered = new CopyOnWriteArrayList<>();
 		Agent<Integer, Integer> agent = GraphAgent.builder(outerGraph)
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.listener(recordEnteredNodes(entered))
 			.build();
 
@@ -431,7 +435,7 @@ class CheckpointFeatureTests {
 				.edge(execWitness, g.end, i -> i instanceof Integer, o -> (Integer) o)
 				.edge(gate, g.end);
 		});
-		Agent<Object, Integer> agent = GraphAgent.builder(graph).enable(new CheckpointFeature()).build();
+		Agent<Object, Integer> agent = GraphAgent.builder(graph).enable(checkpointing()).build();
 
 		assertThat(agent.result(5).output()).isEqualTo(5);
 		assertThat(executed.getAndSet(false)).isTrue();
@@ -445,27 +449,22 @@ class CheckpointFeatureTests {
 		assertThat(executed.get()).isFalse();
 	}
 
-	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
-	void resumesConsecutiveInterruptsEachWithItsOwnAnswer(String kind, @TempDir File dir) {
-		CheckpointStore checkpointStore = (kind.equals("file") ? new FileCheckpointStore(dir)
-				: new InMemoryCheckpointStore());
+	@Test
+	void resumesConsecutiveInterruptsEachWithItsOwnAnswer() {
 		Node<String, String> first = AgentNodes.interrupt("first", String.class, String.class,
 				s -> "Approve " + s + "?");
 		Node<String, String> second = AgentNodes.interrupt("second", String.class, String.class,
 				s -> "Confirm " + s + "?");
 		Graph<String, String> graph = Graph.sequence(prepare()).then(first).then(second).build();
 		// A new agent for each resumption, as after a restart of the application
-		Supplier<Agent<String, String>> agents = () -> GraphAgent.builder(graph)
-			.enable(new CheckpointFeature(checkpointStore))
-			.build();
+		Supplier<Agent<String, String>> agents = () -> GraphAgent.builder(graph).enable(checkpointing()).build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agents.get().result("draft"))
 			.actual();
 		assertThat(e.getPath()).isEqualTo("first");
 		assertThat(e.getPayload()).isEqualTo("Approve draft?");
-		assertThat(completedNode(checkpointStore.getLatestSnapshot(e.getRunId()))).isEqualTo("prepare");
+		assertThat(completedNode(snapshot(e.getRunId()))).isEqualTo("prepare");
 
 		InteractionRequiredException e2 = assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agents.get().resumeResult(e.getRunId(), "approved"))
@@ -475,7 +474,7 @@ class CheckpointFeatureTests {
 		assertThat(e2.getPayload()).isEqualTo("Confirm approved?");
 
 		assertThat(agents.get().resumeResult(e.getRunId(), "confirmed").output()).isEqualTo("confirmed");
-		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isNull();
+		assertThat(snapshot(e.getRunId())).isNull();
 		assertThatExceptionOfType(RunException.class)
 			.isThrownBy(() -> agents.get().resumeResult(e.getRunId(), "confirmed"))
 			.havingCause()
@@ -485,16 +484,13 @@ class CheckpointFeatureTests {
 
 	@Test
 	void resumeRunAfterRestartWithoutTheInterruptedRun() throws Exception {
-		CheckpointStore checkpointStore = new InMemoryCheckpointStore();
 		Node<String, String> first = AgentNodes.interrupt("first", String.class, String.class,
 				s -> "Approve " + s + "?");
 		Node<String, String> second = AgentNodes.interrupt("second", String.class, String.class,
 				s -> "Confirm " + s + "?");
 		Graph<String, String> graph = Graph.sequence(prepare()).then(first).then(second).build();
 		// A new agent for each resumption, as after a restart of the application
-		Supplier<Agent<String, String>> agents = () -> GraphAgent.builder(graph)
-			.enable(new CheckpointFeature(checkpointStore))
-			.build();
+		Supplier<Agent<String, String>> agents = () -> GraphAgent.builder(graph).enable(checkpointing()).build();
 		RunIdentification runId = RunIdentification.random();
 
 		List<AgentEvent> events = new ArrayList<>();
@@ -514,7 +510,7 @@ class CheckpointFeatureTests {
 		try (AgentRun<String> run = agents.get().resumeRun(runId, "confirmed")) {
 			assertThat(run.output()).isEqualTo("confirmed");
 		}
-		assertThat(checkpointStore.getLatestSnapshot(runId)).isNull();
+		assertThat(snapshot(runId)).isNull();
 	}
 
 	@Test
@@ -538,7 +534,7 @@ class CheckpointFeatureTests {
 			.action(person -> person)
 			.build();
 		Agent<Person, String> agent = GraphAgent.builder(Graph.sequence(lookup).then(greet).build())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
@@ -554,7 +550,7 @@ class CheckpointFeatureTests {
 		Node<String, String> approve = AgentNodes.interrupt("approve", String.class, String.class,
 				s -> "Approve " + s + "?");
 		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(approve).build())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
@@ -570,7 +566,7 @@ class CheckpointFeatureTests {
 	@Test
 	void resumeOfARunNeverInterruptedFails() {
 		Agent<Integer, Integer> agent = GraphAgent.builder(Graph.sequence(step("inc", n -> n + 1)).build())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 		RunIdentification runId = RunIdentification.random();
 
@@ -608,7 +604,7 @@ class CheckpointFeatureTests {
 				Node<Object, Integer> inner = AgentNodes.subAgent("inner", innerAgent);
 				g.edge(g.start, inner).edge(inner, g.end);
 			});
-		Agent<Object, Integer> agent = GraphAgent.builder(outerGraph).enable(new CheckpointFeature()).build();
+		Agent<Object, Integer> agent = GraphAgent.builder(outerGraph).enable(checkpointing()).build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agent.result("hello").output())
@@ -627,7 +623,7 @@ class CheckpointFeatureTests {
 		Agent<String, String> innerAgent = GraphAgent.builder(innerGraph).build();
 		Graph<String, String> outerGraph = Graph.sequence(AgentNodes.subAgent("inner", innerAgent)).build();
 		Agent<String, String> agent = GraphAgent.builder(outerGraph)
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.listener(AgentListener.of(AgentEvent.class, event -> {
 				if (event instanceof AgentStartedEvent || event instanceof AgentResumedEvent
 						|| event instanceof NodeStartedEvent) {
@@ -676,7 +672,7 @@ class CheckpointFeatureTests {
 				Node<Object, Integer> inner = AgentNodes.subAgent("inner", innerAgent);
 				g.edge(g.start, execWitness).edge(execWitness, inner).edge(inner, g.end);
 			});
-		Agent<Object, Integer> agent = GraphAgent.builder(outerGraph).enable(new CheckpointFeature()).build();
+		Agent<Object, Integer> agent = GraphAgent.builder(outerGraph).enable(checkpointing()).build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agent.result("hello").output())
@@ -715,7 +711,7 @@ class CheckpointFeatureTests {
 				var inner = AgentNodes.subAgent("inner", innerAgent);
 				g.edge(g.start, inner).edge(inner, length).edge(length, g.end);
 			});
-		Agent<Integer, Integer> agent = GraphAgent.builder(outerGraph).enable(new CheckpointFeature()).build();
+		Agent<Integer, Integer> agent = GraphAgent.builder(outerGraph).enable(checkpointing()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(3).output())
 			.withMessageContaining("simulated failure")
@@ -756,7 +752,7 @@ class CheckpointFeatureTests {
 		Agent<String, String> agent = ModelGraphAgent.builder(graph, chatModel)
 			.tools(weatherTools)
 			.instructions("You are a weather assistant")
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 
 		RunException e = assertThatExceptionOfType(RunException.class)
@@ -827,7 +823,7 @@ class CheckpointFeatureTests {
 			var research = AgentNodes.subAgent("research", innerAgent, ExecutionContextPropagation.FORKED);
 			g.edge(g.start, research).edge(research, check).edge(check, g.end);
 		});
-		Agent<String, String> agent = GraphAgent.builder(outerGraph).enable(new CheckpointFeature()).build();
+		Agent<String, String> agent = GraphAgent.builder(outerGraph).enable(checkpointing()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class)
 			.isThrownBy(() -> agent.result("Weather in Paris?").output())
@@ -867,7 +863,7 @@ class CheckpointFeatureTests {
 			var research = AgentNodes.subAgent("research", researcher);
 			g.edge(g.start, brief).edge(brief, research).edge(research, check).edge(check, g.end);
 		});
-		Agent<String, String> agent = GraphAgent.builder(graph).enable(new CheckpointFeature()).build();
+		Agent<String, String> agent = GraphAgent.builder(graph).enable(checkpointing()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class)
 			.isThrownBy(() -> agent.result("Weather in Paris?").output())
@@ -892,7 +888,7 @@ class CheckpointFeatureTests {
 			.reply("Sunny in Paris");
 		WeatherTools weatherTools = new WeatherTools();
 		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(weatherTools).build();
-		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(new CheckpointFeature()).build();
+		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(checkpointing()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class)
 			.isThrownBy(() -> agent.result("Weather in Paris?").output())
@@ -908,11 +904,8 @@ class CheckpointFeatureTests {
 			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
 	}
 
-	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
-	void toolCallApprovalResumesTheToolCallLoopWithoutCallingTheModelAgain(String kind, @TempDir File dir) {
-		CheckpointStore checkpointStore = (kind.equals("file") ? new FileCheckpointStore(dir)
-				: new InMemoryCheckpointStore());
+	@Test
+	void toolCallApprovalResumesTheToolCallLoopWithoutCallingTheModelAgain() {
 		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
 			.reply("Sunny in Paris");
 		WeatherTools weatherTools = new WeatherTools();
@@ -928,7 +921,7 @@ class CheckpointFeatureTests {
 		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
 			.tools(weatherTools)
 			.interceptor(approval)
-			.enable(new CheckpointFeature(checkpointStore))
+			.enable(checkpointing())
 			.build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
@@ -944,7 +937,7 @@ class CheckpointFeatureTests {
 		assertThat(chatModel.getPrompts()).hasSize(2);
 		assertThat(chatModel.lastPrompt().getInstructions()).extracting(Message::getMessageType)
 			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL);
-		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isNull();
+		assertThat(snapshot(e.getRunId())).isNull();
 	}
 
 	@Test
@@ -962,7 +955,7 @@ class CheckpointFeatureTests {
 		Agent<String, String> agent = ModelGraphAgent.builder(graph, chatModel)
 			.tools(weatherTools)
 			.interceptor(approval)
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
@@ -1001,7 +994,7 @@ class CheckpointFeatureTests {
 			var research = AgentNodes.subAgent("research", researcher);
 			g.edge(g.start, research).edge(research, check).edge(check, g.end);
 		});
-		Agent<String, String> agent = GraphAgent.builder(graph).enable(new CheckpointFeature()).build();
+		Agent<String, String> agent = GraphAgent.builder(graph).enable(checkpointing()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class)
 			.isThrownBy(() -> agent.result("Weather in Paris?").output())
@@ -1030,7 +1023,7 @@ class CheckpointFeatureTests {
 		AtomicBoolean fail = new AtomicBoolean(true);
 		Agent<String, Forecast> agent = ModelGraphAgent.builder(ToolCallLoop.create(Forecast.class), chatModel)
 			.tools(new WeatherTools())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			// Invoked after the turn hook of the feature
 			.hook((TurnHook) (step, context) -> {
 				if (step.equals("nodeSendToolResult") && fail.getAndSet(false)) {
@@ -1126,7 +1119,7 @@ class CheckpointFeatureTests {
 				.edge(after, g.end));
 		Agent<String, String> agent = GraphAgent.builder(outerGraph)
 			.attribute(LABEL, context -> "unit")
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			// Reading the context requires an interceptor, listeners only get the events
 			.interceptor((NodeInterceptor) (jp, node, input, context) -> {
 				entered
@@ -1157,20 +1150,19 @@ class CheckpointFeatureTests {
 	}
 
 	/**
-	 * The run hooks of a subagent are never invoked, so a subagent with a
-	 * {@link CheckpointFeature} is rejected before running: durability is configured on
-	 * the top-level agent.
+	 * The run hooks of a subagent are never invoked, so a subagent with checkpointing
+	 * enabled is rejected before running: durability is configured on the top-level
+	 * agent.
 	 */
 	@Test
-	void subAgentWithACheckpointFeatureIsRejected() {
+	void subAgentWithCheckpointingIsRejected() {
 		AtomicInteger expensiveRuns = new AtomicInteger();
 		Node<Integer, Integer> expensive = step("expensive", n -> {
 			expensiveRuns.incrementAndGet();
 			return n * n;
 		});
-		InMemoryCheckpointStore checkpointStore = new InMemoryCheckpointStore();
 		Agent<Integer, Integer> nestedAgent = GraphAgent.builder(Graph.sequence(expensive).build())
-			.enable(new CheckpointFeature(checkpointStore))
+			.enable(checkpointing())
 			.build();
 		Node<Integer, Integer> nested = AgentNodes.subAgent("nested", nestedAgent);
 		Agent<Integer, Integer> agent = GraphAgent
@@ -1187,7 +1179,7 @@ class CheckpointFeatureTests {
 			.hasMessageContaining("Run hooks are only invoked");
 
 		assertThat(expensiveRuns).hasValue(0);
-		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isNull();
+		assertThat(snapshot(e.getRunId())).isNull();
 	}
 
 	/**
@@ -1219,11 +1211,8 @@ class CheckpointFeatureTests {
 		assertThat(firstRuns).hasValue(2);
 	}
 
-	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
-	void chatClientAgentInterruptedAfterItsFirstRoundResumesWithoutItsInput(String kind, @TempDir File dir) {
-		CheckpointStore checkpointStore = (kind.equals("file") ? new FileCheckpointStore(dir)
-				: new InMemoryCheckpointStore());
+	@Test
+	void chatClientAgentInterruptedAfterItsFirstRoundResumesWithoutItsInput() {
 		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
 			.replyWithToolCall("getWeather", "{\"city\":\"Lyon\"}")
 			.reply("Sunny in Paris and Lyon");
@@ -1233,7 +1222,7 @@ class CheckpointFeatureTests {
 		// A new agent for the resumption, as after a restart of the application
 		Supplier<Agent<String, String>> agents = () -> ChatClientAgent.builder(chatClient)
 			.interceptor(approval)
-			.enable(new CheckpointFeature(checkpointStore))
+			.enable(checkpointing())
 			.build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
@@ -1241,7 +1230,7 @@ class CheckpointFeatureTests {
 			.actual();
 		assertThat(e.getPayload()).isEqualTo("Approve getWeather?");
 		// No nested context to resume in: the conversation and storage are enough
-		assertThat(checkpointStore.getLatestSnapshot(e.getRunId())).isExactlyInstanceOf(ResumeState.class);
+		assertThat(snapshot(e.getRunId())).isExactlyInstanceOf(ResumeState.class);
 
 		assertThat(agents.get().resumeResult(e.getRunId(), "approved").output()).isEqualTo("Sunny in Paris and Lyon");
 		assertThat(approvals).containsExactly("approved");
@@ -1266,7 +1255,7 @@ class CheckpointFeatureTests {
 			.build();
 		Agent<String, String> agent = GraphAgent
 			.builder(Graph.sequence(AgentNodes.subAgent("weather", weather)).build())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
@@ -1280,9 +1269,8 @@ class CheckpointFeatureTests {
 
 	@ParameterizedTest
 	@ValueSource(booleans = { false, true })
-	void chatClientAgentInterruptedInItsFirstRoundResumesWithTheRequestedToolCall(boolean modelStreaming,
-			@TempDir File dir) throws Exception {
-		CheckpointStore checkpointStore = new FileCheckpointStore(dir);
+	void chatClientAgentInterruptedInItsFirstRoundResumesWithTheRequestedToolCall(boolean modelStreaming)
+			throws Exception {
 		ScriptedChatModel chatModel = new ScriptedChatModel().usage(10, 5)
 			.replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
 			.reply("Sunny in Paris");
@@ -1293,7 +1281,7 @@ class CheckpointFeatureTests {
 		// A new agent for the resumption, as after a restart of the application
 		Supplier<Agent<String, String>> agents = () -> ChatClientAgent.builder(chatClient)
 			.interceptor(approval(approvals))
-			.enable(new CheckpointFeature(checkpointStore))
+			.enable(checkpointing())
 			.listener(AgentListener.of(AgentEvent.class, events::add))
 			.build();
 
@@ -1310,9 +1298,8 @@ class CheckpointFeatureTests {
 		assertThat(e.getPayload()).isEqualTo("Approve getWeather?");
 		assertThat(weatherTools.invocations).hasValue(0);
 		// The request is not in the conversation before its round completes
-		ResumeState snapshot = checkpointStore.getLatestSnapshot(e.getRunId());
-		assertThat(snapshot).isNotNull();
-		assertThat(snapshot.getSerializedConversation()).hasSize(1);
+		assertThat(snapshot(e.getRunId())).isNotNull();
+		assertThat(this.sessions.getActiveMessages(e.getRunId().sessionId())).hasSize(1);
 		events.clear();
 
 		AgentRunResult<String> result = (modelStreaming ? agents.get().resumeRun(e.getRunId(), "approved").result()
@@ -1373,7 +1360,7 @@ class CheckpointFeatureTests {
 		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("book", "{\"cities\":\"Lisbon\"}")
 			.reply("The trip is booked");
 		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(AgentTools.asToolCallback(booking)).build();
-		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(new CheckpointFeature()).build();
+		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(checkpointing()).build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
 			.isThrownBy(() -> agent.result("Book a trip to Lisbon"))
@@ -1410,7 +1397,7 @@ class CheckpointFeatureTests {
 			.defaultTools(sendEmail)
 			.defaultAdvisors(ToolCallingAdvisor.builder().toolCallingManager(toolCallingManager).build())
 			.build();
-		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(new CheckpointFeature()).build();
+		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(checkpointing()).build();
 
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("Send an email"))
 			.withStackTraceContaining("Mail server down")
@@ -1451,7 +1438,7 @@ class CheckpointFeatureTests {
 		List<String> entered = new CopyOnWriteArrayList<>();
 		Agent<Question, String> agent = GraphAgent
 			.builder(Graph.sequence(ask).then(AgentNodes.subAgent("weather", weather)).build())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.listener(AgentListener.of(NodeStartedEvent.class, event -> entered.add(describe(event))))
 			.build();
 
@@ -1467,17 +1454,18 @@ class CheckpointFeatureTests {
 
 	@Test
 	void attemptingToUseAResumeStateThatCapturedNullAsInputContextValueFailsExplicitly() {
-		CheckpointStore checkpointStore = new InMemoryCheckpointStore();
 		Graph<String, String> innerGraph = Graph.sequence(prepare()).build();
 		Agent<String, String> agent = GraphAgent
 			.builder(Graph.sequence(AgentNodes.subgraph("inner", innerGraph)).build())
-			.enable(new CheckpointFeature(checkpointStore))
+			.enable(checkpointing())
 			.build();
 		RunIdentification runId = RunIdentification.random();
 		Map<String, JsonNode> storage = Map.of(GraphWalker.COMPLETED_NODE_KEY.name(), StringNode.valueOf("prepare"),
 				"spring-ai-completed-node-output", StringNode.valueOf("draft"));
-		ResumeState leaf = new ResumeState(List.of(), storage, null, NullNode.instance);
-		checkpointStore.save(runId, new ParentResumeState(List.of(), Map.of(), null, NullNode.instance, "inner", leaf));
+		ResumeState leaf = new ResumeState(null, storage, null, NullNode.instance);
+		this.sessions.create(CreateSessionRequest.builder().id(runId.sessionId()).build());
+		this.sessions.appendEvent(CheckpointEvents.create(runId,
+				new ParentResumeState(null, Map.of(), null, NullNode.instance, "inner", leaf)));
 
 		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.resumeResult(runId, "ignored"))
 			.havingRootCause()
@@ -1491,7 +1479,7 @@ class CheckpointFeatureTests {
 		Node<String, String> approve = AgentNodes.interrupt("approve", String.class, String.class,
 				s -> "Approve " + s + "?");
 		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(prepare()).then(approve).build())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 
 		try (AgentRun<String> run = agent.run("draft")) {
@@ -1502,7 +1490,7 @@ class CheckpointFeatureTests {
 			}
 			// The interrupting node runs again with the output of the node before it, the
 			// agent resuming without the input of the run
-			assertThat(events).map(CheckpointFeatureTests::describe)
+			assertThat(events).map(RunResumptionTests::describe)
 				.containsExactly("RunStarted", "AgentResumed", "NodeStarted approve draft", "TurnProgressedEvent",
 						"NodeCompleted approve yes", "AgentCompleted yes", "RunCompleted yes");
 			// The run completed, so there is nothing to resume anymore
@@ -1521,7 +1509,7 @@ class CheckpointFeatureTests {
 		Node<String, String> contribute = AgentNodes.contributeMessage("contribute", String.class, UserMessage::new);
 		Agent<String, String> agent = GraphAgent
 			.builder(Graph.sequence(prepare()).then(approve).then(contribute).build())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 		RunIdentification runId = RunIdentification.random();
 		assertThatExceptionOfType(InteractionRequiredException.class).isThrownBy(() -> agent.result("draft", runId));
@@ -1536,17 +1524,6 @@ class CheckpointFeatureTests {
 
 	@Test
 	void noSnapshotIsSavedWithinParallelBranches() {
-		List<String> saved = new CopyOnWriteArrayList<>();
-		// A snapshot saved within a branch would be one more, after a node of a branch
-		CheckpointStore checkpointStore = new InMemoryCheckpointStore() {
-
-			@Override
-			public void save(RunIdentification runId, ResumeState snapshot) {
-				saved.add(completedNode(snapshot));
-				super.save(runId, snapshot);
-			}
-
-		};
 		Node<Integer, Integer> first = step("first", n -> n + 1);
 		// Branches made of several nodes, at any depth
 		Node<Integer, Integer> inner = AgentNodes.subgraph("inner",
@@ -1561,11 +1538,17 @@ class CheckpointFeatureTests {
 			.action(list -> list.stream().mapToInt(Integer::intValue).sum())
 			.build();
 		Agent<Integer, Integer> agent = GraphAgent.builder(Graph.sequence(first).then(both).then(sum).build())
-			.enable(new CheckpointFeature(checkpointStore))
+			.enable(checkpointing())
 			.build();
 
-		assertThat(agent.result(1).output()).isEqualTo(12 + 10);
-		assertThat(saved).containsExactly("first", "both", "sum");
+		AgentRunResult<Integer> result = agent.result(1);
+
+		assertThat(result.output()).isEqualTo(12 + 10);
+		// A snapshot saved within a branch would be one more, after a node of a branch
+		assertThat(this.sessions.getEvents(result.runId().sessionId()))
+			.filteredOn(event -> event.getPayload().containsKey(CheckpointEvents.STATE))
+			.extracting(event -> completedNode(CheckpointEvents.readState(event)))
+			.containsExactly("first", "both", "sum");
 	}
 
 	@Test
@@ -1594,7 +1577,7 @@ class CheckpointFeatureTests {
 		});
 		Node<Integer, List<Integer>> both = AgentNodes.parallel("both", List.of(a, b), SelectionPolicy.all());
 		Agent<Integer, List<Integer>> agent = GraphAgent.builder(Graph.sequence(first).then(both).build())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 
 		RunException e = assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result(1))
@@ -1625,7 +1608,7 @@ class CheckpointFeatureTests {
 		});
 		Node<Integer, List<Integer>> both = AgentNodes.parallel("both", List.of(work, approval), SelectionPolicy.all());
 		Agent<Integer, List<Integer>> agent = GraphAgent.builder(Graph.sequence(first).then(both).build())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 
 		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
@@ -1638,24 +1621,35 @@ class CheckpointFeatureTests {
 	}
 
 	@Test
-	void onlyOneCheckpointFeature() {
+	void onlyOneFeatureWithCheckpointing() {
 		Node<String, String> echo = AgentNodes.builder("echo")
 			.inputType(String.class)
 			.outputType(String.class)
 			.action((s, ctx) -> s)
 			.build();
 		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(echo).build())
-			.enable(new CheckpointFeature())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
+			.enable(checkpointing())
 			.build();
 
 		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("hello").output())
 			.havingRootCause()
 			.isInstanceOf(IllegalStateException.class)
-			.withMessage("Only one CheckpointFeature can be enabled on an agent");
+			.withMessage("Only one SessionFeature can be enabled on an agent");
 	}
 
-	private static Agent<Integer, Integer> crashingNestedAgent(int maxIterations, AtomicInteger firstRuns,
+	private SessionFeature checkpointing() {
+		return SessionFeature.builder(this.sessions).checkpointing(true).build();
+	}
+
+	/**
+	 * The state the given run resumes from, if any.
+	 */
+	private @Nullable ResumeState snapshot(RunIdentification runId) {
+		return CheckpointEvents.findState(this.sessions, runId);
+	}
+
+	private Agent<Integer, Integer> crashingNestedAgent(int maxIterations, AtomicInteger firstRuns,
 			AtomicBoolean crash) {
 		Node<Integer, Integer> first = step("first", n -> {
 			firstRuns.incrementAndGet();
@@ -1681,7 +1675,7 @@ class CheckpointFeatureTests {
 				.inputType(Integer.class)
 				.outputType(Integer.class)
 				.build(g -> g.edge(g.start, nested).edge(nested, g.end)))
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 	}
 

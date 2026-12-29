@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
-import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.session.SessionFeature;
@@ -43,10 +42,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 /**
- * The two ids of a {@link RunIdentification} and what each feature does with them, on a
- * graph whose conversation is kept in a session by the {@link SessionFeature}, and whose
- * progress is snapshotted by the {@link CheckpointFeature}: the session id keys the
- * conversation, the run id keys the progress.
+ * The two ids of a {@link RunIdentification} and what the {@link SessionFeature} does
+ * with them when checkpointing is enabled, on a graph whose conversation and progress are
+ * kept in a session: the session id keys the conversation, the run id keys the progress.
  * <p>
  * The graph is {@code note -> reply -> publish}: {@code note} appends the input to the
  * conversation, {@code reply} appends an answer telling how much of the conversation it
@@ -105,7 +103,8 @@ class RunIdentityTests {
 	}
 
 	/**
-	 * A re-attempt after a crash following the append of the reply.
+	 * A re-attempt after a crash following the append of the reply: the session only
+	 * holds the messages of the completed nodes, so the reply is produced again.
 	 */
 	@Test
 	void reattemptAfterACrashWithinANode() {
@@ -113,7 +112,7 @@ class RunIdentityTests {
 		this.crashAfterReply.set(true);
 		assertThatExceptionOfType(RunException.class).isThrownBy(() -> this.agent.result("hello", attempt).output())
 			.withStackTraceContaining("simulated crash after replying");
-		assertThat(this.sessions.getActiveMessages(this.session)).isEmpty();
+		assertThat(texts(this.sessions.getActiveMessages(this.session))).containsExactly("hello");
 
 		assertThat(this.agent.result("hello", attempt).output()).isEqualTo("reply #2 after 1 message(s)");
 		assertThat(texts(this.sessions.getActiveMessages(this.session))).containsExactly("hello",
@@ -150,8 +149,7 @@ class RunIdentityTests {
 			.outputType(String.class)
 			.build(g -> g.edge(g.start, note).edge(note, reply).edge(reply, publish).edge(publish, g.end));
 		return GraphAgent.builder(graph)
-			.enable(SessionFeature.builder(this.sessions).build())
-			.enable(new CheckpointFeature())
+			.enable(SessionFeature.builder(this.sessions).checkpointing(true).build())
 			.build();
 	}
 

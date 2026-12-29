@@ -85,6 +85,7 @@ The tests run offline with a `ScriptedChatModel`: replace it with a real `ChatMo
 | Conversations kept in a session by the `SessionFeature`, for a graph-based agent and a `ChatClientAgent` | [`ConversationMemoryTests`](integration-tests/src/test/java/org/springframework/ai/agent/integration/ConversationMemoryTests.java) |
 | Pausing a run for a human to approve a draft of the model, and resuming it with a typed answer, on an agent rebuilt after a restart or in an asynchronous run | [`HumanInTheLoopTests`](integration-tests/src/test/java/org/springframework/ai/agent/integration/HumanInTheLoopTests.java) |
 | The session id continuing the conversation, the run id keying the checkpoints, so a crashed run is re-attempted without repeating its steps | [`RunIdentityTests`](integration-tests/src/test/java/org/springframework/ai/agent/integration/RunIdentityTests.java) |
+| What a session tells about its run: how it ended, the question it waits on, and how to stop it from outside | [`SessionRunTests`](integration-tests/src/test/java/org/springframework/ai/agent/integration/SessionRunTests.java) |
 
 ## Contributing
 
