@@ -23,6 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.spring.streamsource.Source;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.node.NullNode;
 
@@ -331,6 +332,27 @@ class AbstractAgentTests {
 			.havingCause()
 			.isInstanceOf(IllegalStateException.class)
 			.withMessageContaining("cannot resume");
+	}
+
+	@Test
+	void runHooksGetTheInputUnlessTheRunIsResumed() {
+		List<@Nullable Object> inputs = new CopyOnWriteArrayList<>();
+		EchoAgent agent = EchoAgent.builder().enable(pipeline -> pipeline.installHook(new RunHook() {
+
+			@Override
+			public void onRunStart(ExecutionContext context) {
+				inputs.add(context.getInputValue());
+			}
+
+		}).resumable()).build();
+
+		agent.result("hello", RunIdentification.random());
+		assertThatExceptionOfType(RunException.class)
+			.isThrownBy(() -> agent.resumeResult(RunIdentification.random(), "yes"))
+			.havingCause()
+			.withMessageContaining("nothing to resume");
+
+		assertThat(inputs).containsExactly("hello", null);
 	}
 
 	@Test
