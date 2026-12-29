@@ -42,9 +42,10 @@ import org.springframework.ai.agent.RunEvent.RunStartedEvent;
  * treated as a failure.
  *
  * <p>
- * Cancellation does not publish a failure event. A failure publishing a terminal event
- * does not produce another terminal event. {@link Error Errors} propagate without
- * terminal hooks or events.
+ * Cancellation is reported to cancellation hooks, which are the failure hooks by default,
+ * and does not publish a failure event. A failure publishing a terminal event does not
+ * produce another terminal event. {@link Error Errors} propagate without terminal hooks
+ * or events.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -76,7 +77,14 @@ public final class RunLifecycle {
 			.onStart(hook -> hook.onRunStart(context))
 			.onEnd((output, hook) -> hook.onRunCompletion(output, context))
 			.onInterrupt((ex, hook) -> hook.onRunInterruption(ex, context))
-			.onFail((error, hook) -> hook.onRunFailure((RunException) error, context))
+			.onFail((error, hook) -> {
+				if (AgentRun.isCancellation(error)) {
+					hook.onRunCancellation((RunException) error, context);
+				}
+				else {
+					hook.onRunFailure((RunException) error, context);
+				}
+			})
 			.mapError(ex -> toRunException(context, ex))
 			.build();
 		O output;

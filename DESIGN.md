@@ -448,11 +448,12 @@ They are named `on` + the event published right after them, while `before`/`afte
 | Every agent | `AgentLifecycleHook` | `AgentLifecycleListener` |
 | Subagents only | `AgentLifecycleHook` checking `context.getParent() != null` | `AgentLifecycleListener` checking `!event.path().isEmpty()` |
 
-- **`RunHook`** (`onRunStart`, `onRunCompletion`, `onRunFailure`, `onRunInterruption`) is invoked on the root context, each resumption included.
+- **`RunHook`** (`onRunStart`, `onRunCompletion`, `onRunFailure`, `onRunCancellation`, `onRunInterruption`) is invoked on the root context, each resumption included.
   In `onRunStart`, `ExecutionContext#getInputValue()` is `null` when the run is started by a resume call.
   **`AgentLifecycleHook`** (`onAgentStart`, ...) is invoked for every agent invocation.
   A subgraph is part of the same agent, so its nested context invokes no `AgentLifecycleHook`.
-- **Exactly one terminal callback** is invoked on each hook whose start callback returned normally, so a hook releasing what it set up must do it in all three.
+- **Exactly one terminal callback** is invoked on each hook whose start callback returned normally, so a hook releasing what it set up must do it in all of them.
+  `onRunCancellation` calls `onRunFailure` by default, for hooks handling a cancellation like any other failure.
   A hook whose start callback throws must clean up itself.
 - **`TurnHook#onTurnProgress(step, context)`** is invoked at the end of each [step](#vocabulary) of a turn, before the `TurnProgressedEvent`, at any nesting level, see `ExecutionContext#reportTurnProgress(step)`.
   The `GraphWalker` records the name and output of each completed node in the storage of the context before reporting it, while the `NodeEvent`s of a graph keep the details specific to its nodes, like their input and output.
@@ -467,7 +468,7 @@ A run ends with at most one terminal event, none when it is cancelled or fails w
 - **Failure**: a `RuntimeException` is wrapped in a `RunException`, unless it is already one of this run, the `onRunFailure` hooks run, then the `RunFailedEvent` is published.
   An `InteractionRequiredException` thrown by a hook is a failure, not an interruption.
 - **Interruption**: an `InteractionRequiredException` thrown by the agent runs the `onRunInterruption` hooks, publishes the `RunInterruptedEvent` and is thrown as is, through each enclosing agent.
-- **Cancellation**: a cancelled run invokes the `onRunFailure` hooks but publishes no `RunFailedEvent`, and its consumer receives the cancellation as the failure of the stream.
+- **Cancellation**: a cancelled run invokes the `onRunCancellation` hooks but publishes no `RunFailedEvent`, and its consumer receives the cancellation as the failure of the stream.
   An `Error` propagates without hooks nor events.
 
 ### Listeners

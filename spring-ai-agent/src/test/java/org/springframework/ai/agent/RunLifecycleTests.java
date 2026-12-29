@@ -271,6 +271,25 @@ class RunLifecycleTests {
 	}
 
 	@Test
+	void cancellationCallbackIsInvokedInPlaceOfTheFailureOne() {
+		RecordingContext context = context(pipeline(new RecordingHook("a") {
+
+			@Override
+			public void onRunCancellation(RunException error, ExecutionContext context) {
+				RunLifecycleTests.this.log.add("a:onRunCancellation");
+			}
+
+		}, new RecordingHook("b")));
+
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> RunLifecycle.execute(context, "input", ctx -> {
+		}, ctx -> {
+			throw new RunCancellationException(new InterruptedException());
+		}));
+
+		assertThat(this.log).endsWith("a:onRunCancellation", "b:onRunFailure");
+	}
+
+	@Test
 	void timeoutPublishesAFailedEvent() {
 		RecordingContext context = context(pipeline(new RecordingHook("a")));
 
