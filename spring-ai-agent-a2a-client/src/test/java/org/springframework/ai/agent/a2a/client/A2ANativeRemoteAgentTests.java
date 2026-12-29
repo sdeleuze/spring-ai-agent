@@ -85,10 +85,13 @@ import org.springframework.ai.agent.a2a.client.A2AClientEvent.A2ATaskUpdateEvent
 import org.springframework.ai.agent.a2a.test.transport.InProcessClientTransport;
 import org.springframework.ai.agent.a2a.test.transport.InProcessClientTransportConfig;
 import org.springframework.ai.agent.a2a.test.transport.InProcessClientTransportProvider;
-import org.springframework.ai.agent.checkpoint.CheckpointFeature;
+import org.springframework.ai.agent.session.SessionFeature;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.part.MediaPart;
+import org.springframework.ai.session.DefaultSessionService;
+import org.springframework.ai.session.InMemorySessionRepository;
+import org.springframework.ai.session.SessionService;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.MimeTypeUtils;
 import org.springframework.util.ReflectionUtils;
@@ -167,9 +170,19 @@ class A2ANativeRemoteAgentTests {
 		A2ANativeRemoteAgentBuilder builder = A2ANativeRemoteAgent.builder(card)
 			.configureClient(
 					cb -> cb.withTransport(InProcessClientTransport.class, new InProcessClientTransportConfig(handler)))
-			.enable(new CheckpointFeature());
+			.enable(checkpointing());
 		customizer.accept(builder);
 		return builder.build();
+	}
+
+	/**
+	 * Make the interrupted runs resumable.
+	 */
+	private static SessionFeature checkpointing() {
+		SessionService sessions = DefaultSessionService.builder()
+			.sessionRepository(InMemorySessionRepository.builder().build())
+			.build();
+		return SessionFeature.builder(sessions).checkpointing(true).build();
 	}
 
 	@Test

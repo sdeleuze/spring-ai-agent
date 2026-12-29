@@ -39,14 +39,17 @@ import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.RunEvent.RunInterruptedEvent;
 import org.springframework.ai.agent.RunIdentification;
-import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.serialization.SerializableStorage.Key;
+import org.springframework.ai.agent.session.SessionFeature;
 import org.springframework.ai.chat.messages.part.MediaPart;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
+import org.springframework.ai.session.DefaultSessionService;
+import org.springframework.ai.session.InMemorySessionRepository;
+import org.springframework.ai.session.SessionService;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.MimeTypeUtils;
 
@@ -225,7 +228,7 @@ class ConvertingAgentTests {
 	@Test
 	void resumeAnInterruptedDelegate() {
 		Agent<List<Part<?>>, List<Artifact>> agent = ConvertingAgent.builder(birthdayAgent())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 
 		InteractionRequiredException ex = assertThatExceptionOfType(InteractionRequiredException.class)
@@ -244,7 +247,7 @@ class ConvertingAgentTests {
 	@Test
 	void resumeAnInterruptedDelegateAsynchronously() throws Exception {
 		Agent<List<Part<?>>, List<Artifact>> agent = ConvertingAgent.builder(birthdayAgent())
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 
 		AgentEvent last = null;
@@ -268,7 +271,7 @@ class ConvertingAgentTests {
 		Agent<List<Part<?>>, List<Artifact>> agent = ConvertingAgent.builder(birthdayAgent())
 			.resumeValueConverter((parts, ctx) -> Integer.parseInt(((TextPart) parts.get(0)).text().trim()) + 1)
 			.interruptionPayloadConverter((payload, ctx) -> parts(new TextPart("Q: " + payload)))
-			.enable(new CheckpointFeature())
+			.enable(checkpointing())
 			.build();
 		RunIdentification runId = RunIdentification.random();
 
@@ -289,6 +292,16 @@ class ConvertingAgentTests {
 		assertThatThrownBy(() -> agent.resumeResult(RunIdentification.random(), parts(new TextPart("42"))))
 			.isInstanceOf(IllegalStateException.class)
 			.hasMessageContaining("resumability");
+	}
+
+	/**
+	 * Make the interrupted runs resumable.
+	 */
+	static SessionFeature checkpointing() {
+		SessionService sessions = DefaultSessionService.builder()
+			.sessionRepository(InMemorySessionRepository.builder().build())
+			.build();
+		return SessionFeature.builder(sessions).checkpointing(true).build();
 	}
 
 	/**
