@@ -50,6 +50,7 @@ import org.springframework.ai.session.compaction.WindowCompactionStrategy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
  * Only the main conversation of a run is kept in the session: a subagent with a
@@ -282,12 +283,22 @@ class SessionFeatureTests {
 	void onlyOneFeatureCanBeEnabled() {
 		Agent<String, String> agent = ModelGraphAgent.builder(ToolCallLoop.create(), new ScriptedChatModel())
 			.enable(SessionFeature.builder(this.sessions).build())
-			.enable(SessionFeature.builder(this.sessions).build())
+			.enable(SessionFeature.builder(this.sessions).checkpointing(true).build())
 			.build();
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("hello"))
+		assertThatExceptionOfType(RunException.class)
+			.isThrownBy(() -> agent.result("hello", RunIdentification.forSession("trip-1")))
 			.havingCause()
 			.withMessage("Only one SessionFeature can be enabled on an agent");
+		assertThat(this.sessions.getEvents("trip-1")).isEmpty();
+	}
+
+	@Test
+	void runsCannotBeResumedWithoutCheckpointing() {
+		Agent<String, String> agent = agent(new ScriptedChatModel());
+
+		assertThatIllegalStateException().isThrownBy(() -> agent.resumeResult(RunIdentification.random(), "yes"))
+			.withMessageContaining("requires a feature supporting resumability");
 	}
 
 	private Agent<String, String> agent(ScriptedChatModel chatModel) {

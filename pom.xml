@@ -74,6 +74,7 @@
 		<spring-boot.version>4.2.1</spring-boot.version>
 		<!-- Aligned with the version managed by the Spring Boot BOM -->
 		<kotlin.version>2.4.21</kotlin.version>
+		<spring-ai-session-turn.version>0.12.0</spring-ai-session-turn.version>
 		<stream-source.version>0.8.0</stream-source.version>
 		<a2a-java-sdk.version>1.6.0.Final</a2a-java-sdk.version>
 
@@ -115,6 +116,11 @@
 				<version>${spring-ai.version}</version>
 				<type>pom</type>
 				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>org.springaicommunity</groupId>
+				<artifactId>spring-ai-session-turn</artifactId>
+				<version>${spring-ai-session-turn.version}</version>
 			</dependency>
 			<dependency>
 				<groupId>io.spring.streamsource</groupId>
