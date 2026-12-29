@@ -15,8 +15,8 @@
  */
 
 /**
- * Persistence of agent conversations in a Spring AI
- * {@link org.springframework.ai.session.SessionService session}.
+ * Persistence of agent conversations, and optionally of the checkpoints to resume runs
+ * from, in a Spring AI {@link org.springframework.ai.session.SessionService session}.
  *
  * @see org.springframework.ai.agent.session.SessionFeature
  */

@@ -18,14 +18,11 @@ package org.springframework.ai.agent.session;
 
 import java.util.List;
 
-import org.springframework.ai.agent.AttributeKey;
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.RunHook;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.session.CreateSessionRequest;
 import org.springframework.ai.session.SessionEvent;
 import org.springframework.ai.session.SessionService;
-import org.springframework.util.Assert;
 
 /**
  * {@link RunHook} that restores the conversation of the session when a run starts, and
@@ -35,14 +32,6 @@ import org.springframework.util.Assert;
  * @see SessionFeature
  */
 final class ConversationRunHook implements RunHook {
-
-	/**
-	 * The number of messages restored from the session, followed in the conversation by
-	 * the ones of the run. Not compared with the session on completion, since it can be
-	 * written or compacted while the run executes.
-	 */
-	private static final AttributeKey<Integer> RESTORED = AttributeKey
-		.of(ConversationRunHook.class.getName() + ".restored", Integer.class);
 
 	/**
 	 * How many times appending the messages of a run is attempted while other writers
@@ -58,24 +47,16 @@ final class ConversationRunHook implements RunHook {
 
 	@Override
 	public void onRunStart(ExecutionContext context) {
-		Assert.state(context.getAttribute(RESTORED) == null, "Only one SessionFeature can be enabled on an agent");
-		String sessionId = context.getRunId().sessionId();
-		this.sessionService.findOrCreate(CreateSessionRequest.builder().id(sessionId).build());
-		List<Message> messages = this.sessionService.getActiveMessages(sessionId);
-		context.getConversation().reset(messages);
-		context.setAttribute(RESTORED, messages.size());
+		ConversationTracker.assertNotRestored(context);
+		this.sessionService.findOrCreate(CreateSessionRequest.builder().id(context.getRunId().sessionId()).build());
+		ConversationTracker.restore(this.sessionService, context);
 	}
 
 	@Override
 	public void onRunCompletion(Object output, ExecutionContext context) {
-		String sessionId = context.getRunId().sessionId();
-		List<Message> messages = context.getConversation().getMessages();
-		List<SessionEvent> events = messages.subList(context.requireAttribute(RESTORED), messages.size())
-			.stream()
-			.map(message -> SessionEvent.builder().sessionId(sessionId).message(message).build())
-			.toList();
+		List<SessionEvent> events = ConversationTracker.of(context).eventsToStore();
 		if (!events.isEmpty()) {
-			append(sessionId, events);
+			append(context.getRunId().sessionId(), events);
 		}
 	}
 
