@@ -14,7 +14,7 @@ See [the announcement blog post](https://spring.io/blog/2026/12/03/spring-ai-age
 
 The easiest way to get started is via [start.spring.io](https://start.spring.io/#!jvmVersion=25&dependencies=spring-ai-agent).
 
-Otherwise to get started, add the `spring-ai-agent-core` dependency to your Spring AI 2.1 project, replacing `${spring-ai-agent.version}` with the latest version shown by the Maven Central badge above.
+Otherwise to get started, add the `spring-ai-agent-graph` dependency to your Spring AI 2.1 project, replacing `${spring-ai-agent.version}` with the latest version shown by the Maven Central badge above.
 
 With Maven, in `pom.xml`:
 
@@ -22,7 +22,7 @@ With Maven, in `pom.xml`:
 <dependencies>
 	<dependency>
 		<groupId>org.springframework.experimental.ai</groupId>
-		<artifactId>spring-ai-agent-core</artifactId>
+		<artifactId>spring-ai-agent-graph</artifactId>
 		<version>${spring-ai-agent.version}</version>
 	</dependency>
 </dependencies>
@@ -32,11 +32,12 @@ With Gradle, in `build.gradle` or `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-	implementation("org.springframework.experimental.ai:spring-ai-agent-core:${spring-ai-agent.version}")
+	implementation("org.springframework.experimental.ai:spring-ai-agent-graph:${spring-ai-agent.version}")
 }
 ```
 
-Then add the dependencies providing the kinds of agents you use, with the same version: `spring-ai-agent-chatclient` for `ChatClientAgent`, and `spring-ai-agent-graph` for `GraphAgent` and `ModelGraphAgent`.
+It provides `GraphAgent` and `ModelGraphAgent`.
+You can also use `spring-ai-agent-chatclient`, with the same version, to have access to `ChatClientAgent`.
 
 Snapshots are published on https://repo.spring.io/snapshot.
 
@@ -48,7 +49,7 @@ All the dependencies use the `org.springframework.experimental.ai` group id.
 
 | Artifact | Content |
 | --- | --- |
-| `spring-ai-agent-core` | Agents, synchronous and asynchronous runs, execution contexts, events, features and model streaming, under `org.springframework.ai.agent` |
+| `spring-ai-agent-core` | Agentic abstraction: agents, synchronous and asynchronous runs, execution contexts, events, features and model streaming, under `org.springframework.ai.agent` |
 | `spring-ai-agent-chatclient` | `ChatClientAgent`, to expose a Spring AI `ChatClient` as an agent, with its tools and advisors, under `org.springframework.ai.agent.chatclient` |
 | `spring-ai-agent-graph` | `GraphAgent` and `ModelGraphAgent`, to build graph-based workflows and agents, with their built-in nodes and Kotlin DSL, under `org.springframework.ai.agent.graph` |
 | `spring-ai-agent-session` | `SessionFeature`, to keep conversations in a spring-ai-session `SessionService`, and optionally the checkpoints to resume a run after a crash or an interruption |
