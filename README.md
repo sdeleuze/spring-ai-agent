@@ -36,7 +36,7 @@ dependencies {
 }
 ```
 
-For graph-based agents, like `GraphAgent` and `ModelGraphAgent`, add the `spring-ai-agent-graph` dependency as well, with the same version.
+Then add the dependencies providing the kinds of agents you use, with the same version: `spring-ai-agent-chatclient` for `ChatClientAgent`, and `spring-ai-agent-graph` for `GraphAgent` and `ModelGraphAgent`.
 
 Snapshots are published on https://repo.spring.io/snapshot.
 
@@ -49,6 +49,7 @@ All the dependencies use the `org.springframework.experimental.ai` group id.
 | Artifact | Content |
 | --- | --- |
 | `spring-ai-agent` | Agents, synchronous and asynchronous runs, execution contexts, events, features and model streaming, under `org.springframework.ai.agent` |
+| `spring-ai-agent-chatclient` | `ChatClientAgent`, to expose a Spring AI `ChatClient` as an agent, with its tools and advisors, under `org.springframework.ai.agent.chatclient` |
 | `spring-ai-agent-graph` | `GraphAgent` and `ModelGraphAgent`, to build graph-based workflows and agents, with their built-in nodes and Kotlin DSL, under `org.springframework.ai.agent.graph` |
 | `spring-ai-agent-session` | `SessionFeature`, to keep conversations in a spring-ai-session `SessionService`, and optionally the checkpoints to resume a run after a crash or an interruption |
 | `spring-ai-agent-a2a-client` | `A2ARemoteAgent` and `A2ANativeRemoteAgent`, to call a remote A2A (Agent2Agent) agent as a Spring AI agent, under `org.springframework.ai.agent.a2a.client` |

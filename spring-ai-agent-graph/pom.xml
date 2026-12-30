@@ -42,6 +42,13 @@
 		<!-- Test -->
 		<dependency>
 			<groupId>org.springframework.experimental.ai</groupId>
+			<artifactId>spring-ai-agent-chatclient</artifactId>
+			<version>${project.version}</version>
+			<scope>test</scope>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.experimental.ai</groupId>
 			<artifactId>spring-ai-agent-test</artifactId>
 			<version>${project.version}</version>
 			<scope>test</scope>

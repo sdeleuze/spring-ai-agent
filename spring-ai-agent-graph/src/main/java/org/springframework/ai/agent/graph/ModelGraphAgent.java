@@ -41,8 +41,7 @@ import org.springframework.ai.graph.Graph;
  * <p>
  * The graph controls the model and tool calls, for example through
  * {@link org.springframework.ai.agent.graph.builtins.ToolCallLoop}. Use
- * {@link org.springframework.ai.agent.chatclient.ChatClientAgent} for an agent whose tool
- * loop is managed by a chat client.
+ * {@code ChatClientAgent} for an agent whose tool loop is managed by a chat client.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard
@@ -77,8 +76,7 @@ public class ModelGraphAgent<I, O> extends GraphAgent<I, O> {
 	/**
 	 * Create a builder for an agent running the given graph with the given model
 	 * accessor, a lower-level alternative to {@link #builder(Graph, ChatModel)}, to call
-	 * the model through a {@link org.springframework.ai.chat.client.ChatClient} or to
-	 * switch models per call.
+	 * the model through a {@code ChatClient} or to switch models per call.
 	 */
 	public static <I, O> ModelGraphAgentBuilder<I, O> builder(Graph<I, O> graph, ModelAccessor modelAccessor) {
 		return new ModelGraphAgentBuilder<>(graph, modelAccessor);

@@ -19,7 +19,7 @@ package org.springframework.ai.agent;
 /**
  * Hook for checkpointing the turn of an agent at the end of each of its steps, the points
  * it can be resumed from, like a tool call request or a completed tool round of a
- * {@link org.springframework.ai.agent.chatclient.ChatClientAgent}.
+ * {@code ChatClientAgent}.
  *
  * <p>
  * Invoked at any nesting level after the conversation and the storage are updated and

@@ -44,7 +44,6 @@ import org.springframework.core.retry.RetryTemplate;
  * @author Eric Bottard
  * @author Sebastien Deleuze
  * @author Christian Tzolov
- * @see org.springframework.ai.agent.chatclient.ChatClientAgent
  * @see org.springframework.ai.agent.tools.AgentTools
  */
 public interface Agent<I, O> {
