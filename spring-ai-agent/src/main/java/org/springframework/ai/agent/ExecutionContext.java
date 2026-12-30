@@ -73,8 +73,7 @@ public class ExecutionContext {
 
 	/**
 	 * The key under which the current {@link ExecutionContext} is available in the
-	 * context map of a {@link org.springframework.ai.chat.client.ChatClientRequest}
-	 * (advisors).
+	 * context map of a {@code ChatClientRequest} (advisors).
 	 * @see #from(Map)
 	 */
 	public static final String KEY = "spring-ai-agent-execution-context";
@@ -253,8 +252,7 @@ public class ExecutionContext {
 
 	/**
 	 * Return the context available under {@link #KEY} in the given map, typically the
-	 * context map of a {@link org.springframework.ai.chat.client.ChatClientRequest}, or
-	 * {@code null} if none.
+	 * context map of a {@code ChatClientRequest}, or {@code null} if none.
 	 */
 	public static @Nullable ExecutionContext from(Map<String, ?> map) {
 		return (map.get(KEY) instanceof ExecutionContext context ? context : null);

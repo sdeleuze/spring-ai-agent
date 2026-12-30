@@ -97,8 +97,7 @@ inline fun <reified I : Any, reified O : Any> modelGraphAgent(chatModel: ChatMod
 
 /**
  * Variant of [modelGraphAgent] with a [ModelAccessor], a lower-level alternative to a
- * [ChatModel], to call the model through a
- * [org.springframework.ai.chat.client.ChatClient] or to switch models per call.
+ * [ChatModel], to call the model through a `ChatClient` or to switch models per call.
  *
  * @author Sebastien Deleuze
  * @param I the input type of the agent and its graph

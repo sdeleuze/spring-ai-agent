@@ -25,7 +25,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -60,13 +59,11 @@ import org.springframework.ai.agent.model.ModelEvent.ModelCallCompletedEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallFailedEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallStartedEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelFrameEvent;
-import org.springframework.ai.agent.model.ModelListener;
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallCompletedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallFailedEvent;
 import org.springframework.ai.agent.tools.ToolEvent.ToolCallStartedEvent;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.Message;
@@ -582,38 +579,6 @@ class AgentRunTests {
 		assertThat(cancelled).isTrue();
 	}
 
-	@Test
-	void chatClientAgentPublishesOneEventPerFrame() throws Exception {
-		Agent<String, String> agent = ChatClientAgent
-			.of(ChatClient.create(new ScriptedChatModel().reply("Hello there")));
-
-		List<AgentEvent> events;
-		try (AgentRun<String> run = agent.run("Hi")) {
-			events = drain(run.events());
-		}
-
-		assertThat(events).map(AgentRunTests::describe)
-			.containsExactly("RunStarted", "AgentStarted", "ModelCallStarted", "TextDelta Hello", "TextDelta  there",
-					"TextComplete Hello there", "ModelCallCompleted", "Message USER", "Message ASSISTANT",
-					"AgentCompleted Hello there", "RunCompleted Hello there");
-	}
-
-	@Test
-	void chatClientAgentWithoutModelStreamingPublishesOnlyCompleteFrames() throws Exception {
-		Agent<String, String> agent = ChatClientAgent
-			.of(ChatClient.create(new ScriptedChatModel().reply("Hello there")));
-
-		List<AgentEvent> events;
-		try (AgentRun<String> run = agent.run("Hi", newRunId(), false)) {
-			events = drain(run.events());
-		}
-
-		assertThat(events).map(AgentRunTests::describe)
-			.containsExactly("RunStarted", "AgentStarted", "ModelCallStarted", "TextComplete Hello there",
-					"ModelCallCompleted", "Message USER", "Message ASSISTANT", "AgentCompleted Hello there",
-					"RunCompleted Hello there");
-	}
-
 	@ParameterizedTest
 	@ValueSource(strings = { "graph", "chat" })
 	void toolRoundsAreAppendedAlikeByBothAgents(String kind) {
@@ -653,23 +618,6 @@ class AgentRunTests {
 
 		// The tool calls are returned by the graph instead of being executed
 		assertThat(result.output().hasToolCalls()).isTrue();
-		assertThatToolCallsHaveNoRecordedResult(result.messages());
-	}
-
-	@Test
-	void toolCallRequestPendingAtTheEndOfAChatClientAgentTurnIsAppendedWithoutResult() {
-		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}");
-		WeatherTools weatherTools = new WeatherTools();
-		ChatClient chatClient = ChatClient.builder(chatModel)
-			.defaultTools(weatherTools)
-			.defaultAdvisors(ToolCallingAdvisor.builder().toolExecutionEligibilityChecker(response -> false).build())
-			.build();
-		Agent<String, String> agent = ChatClientAgent.of(chatClient);
-
-		AgentRunResult<String> result = agent.result("Weather in Paris?");
-
-		// The tool calls are returned by the client instead of being executed
-		assertThat(weatherTools.invocations).hasValue(0);
 		assertThatToolCallsHaveNoRecordedResult(result.messages());
 	}
 
@@ -720,48 +668,6 @@ class AgentRunTests {
 	}
 
 	@Test
-	void chatClientAgentWithModelStreamingNotifiesFeaturesOncePerModelRound() throws Exception {
-		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
-			.reply("Sunny in Paris");
-		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
-		AtomicInteger modelCalls = new AtomicInteger();
-		AtomicInteger checkpoints = new AtomicInteger();
-		List<ChatResponse> interceptedResponses = new CopyOnWriteArrayList<>();
-		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(new CountingFeature() {
-
-			@Override
-			public void onModelCallStarted(ModelCallStartedEvent event) {
-				modelCalls.incrementAndGet();
-			}
-
-			@Override
-			public ChatResponse aroundModelCall(Joinpoint jp, Prompt prompt, ExecutionContext context) {
-				ChatResponse response = jp.proceed(prompt, context);
-				interceptedResponses.add(response);
-				return response;
-			}
-
-		}).listener(AgentListener.of(TurnProgressedEvent.class, event -> checkpoints.incrementAndGet())).build();
-
-		List<AgentEvent> events;
-		try (AgentRun<String> run = agent.run("Weather in Paris?")) {
-			events = drain(run.events());
-		}
-
-		// The input comes after the frames of the first round, as with a graph
-		assertThat(events.subList(0, 6)).map(AgentRunTests::describe)
-			.containsExactly("RunStarted", "AgentStarted", "ModelCallStarted", "ToolCallComplete getWeather",
-					"ModelCallCompleted", "Message USER");
-		assertThat(modelCalls).hasValue(2);
-		// The tool call request, then its tool round
-		assertThat(checkpoints).hasValue(2);
-		// The interceptors see one aggregated response per model round
-		assertThat(interceptedResponses).hasSize(2);
-		assertThat(interceptedResponses.get(0).hasToolCalls()).isTrue();
-		assertThat(interceptedResponses.get(1).getResult().getOutput().getText()).isEqualTo("Sunny in Paris");
-	}
-
-	@Test
 	void modelStreamingPublishesTheFramesOfAShortCircuitedResponse() throws Exception {
 		Agent<String, String> agent = ModelGraphAgent
 			.builder(ToolCallLoop.create(), new ScriptedChatModel().reply("Sunny in Paris"))
@@ -778,23 +684,6 @@ class AgentRunTests {
 					"ReasoningComplete Thinking", "TextComplete Recorded", "ModelCallCompleted", "Message USER",
 					"Message ASSISTANT", "TurnProgressed", "NodeCompleted nodeSendInput", "AgentCompleted Recorded",
 					"RunCompleted Recorded");
-	}
-
-	@Test
-	void chatClientAgentWithModelStreamingPublishesTheFramesOfAShortCircuitedResponse() throws Exception {
-		Agent<String, String> agent = ChatClientAgent.builder(ChatClient.create(new ScriptedChatModel()))
-			.interceptor(recordedResponse())
-			.build();
-
-		List<AgentEvent> events;
-		try (AgentRun<String> run = agent.run("Hi")) {
-			events = drain(run.events());
-		}
-
-		assertThat(events).map(AgentRunTests::describe)
-			.containsExactly("RunStarted", "AgentStarted", "ModelCallStarted", "ReasoningComplete Thinking",
-					"TextComplete Recorded", "ModelCallCompleted", "Message USER", "Message ASSISTANT",
-					"AgentCompleted Recorded", "RunCompleted Recorded");
 	}
 
 	@Test
@@ -833,42 +722,6 @@ class AgentRunTests {
 					"TextDelta Sun", "ReasoningComplete Thinking", "TextComplete Recorded", "ModelCallCompleted",
 					"Message USER", "Message ASSISTANT", "TurnProgressed", "NodeCompleted nodeSendInput",
 					"AgentCompleted Recorded", "RunCompleted Recorded");
-	}
-
-	@Test
-	void closeCancelsAChatClientAgentRunDuringATool() throws Exception {
-		CountDownLatch started = new CountDownLatch(1);
-		CountDownLatch interrupted = new CountDownLatch(1);
-		ToolCallback slowTool = FunctionToolCallback.builder("getWeather", (Map<String, String> arguments) -> {
-			started.countDown();
-			try {
-				Thread.sleep(60_000);
-			}
-			catch (InterruptedException ex) {
-				interrupted.countDown();
-				Thread.currentThread().interrupt();
-			}
-			return "Sunny";
-		}).description("Get the weather").inputType(Map.class).build();
-		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
-			.reply("Sunny in Paris");
-		Agent<String, String> agent = ChatClientAgent
-			.of(ChatClient.builder(chatModel).defaultToolCallbacks(slowTool).build());
-
-		try (AgentRun<String> run = agent.run("Weather in Paris?")) {
-			Source<AgentEvent> events = run.events();
-			while (events.receiveNext()) {
-				if (events.next() instanceof ToolCallStartedEvent) {
-					break;
-				}
-			}
-			assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
-
-			assertTimeoutPreemptively(Duration.ofSeconds(5), run::close);
-			// The tool runs on a Reactor thread, interrupted when the run cancels the
-			// request
-			assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue();
-		}
 	}
 
 	@Test
@@ -1224,18 +1077,6 @@ class AgentRunTests {
 			return "ToolCallFailed " + e.name();
 		}
 		return event.toString();
-	}
-
-	/**
-	 * A feature that is a listener and an interceptor at once, installing itself as both.
-	 */
-	private interface CountingFeature extends Feature, ModelListener, ModelCallInterceptor {
-
-		@Override
-		default void install(ExecutionPipeline.Builder pipeline) {
-			pipeline.installListener(this).installInterceptor(this);
-		}
-
 	}
 
 	record Question(String text) {

@@ -292,7 +292,7 @@ Node<String, String> pack = AgentNodes.subAgent("pack", packer, propagation);
 
 ### Integration with `ChatClient`
 
-`ChatClientAgent` lets a `GraphAgent` orchestrate existing `ChatClient`s as subagents, each with its own model, tools and advisors.
+`ChatClientAgent`, in the `spring-ai-agent-chatclient` module, lets a `GraphAgent` orchestrate existing `ChatClient`s as subagents, each with its own model, tools and advisors.
 
 ```java
 Agent<String, Forecast> forecaster = ChatClientAgent.of(forecasterClient, Forecast.class);

@@ -25,14 +25,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
-import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.conversation.ConversationEvent.MessageEvent;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.ModelGraphAgent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.graph.builtins.ToolCallLoop;
 import org.springframework.ai.agent.test.ScriptedChatModel;
-import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.metadata.Usage;
@@ -63,23 +61,6 @@ class AgentRunResultTests {
 		AgentRunResult<String> result = result(agent, "Weather in Paris?", runId, asynchronous);
 
 		assertThat(result.runId()).isEqualTo(runId);
-		assertThat(result.output()).isEqualTo("Sunny in Paris");
-		assertThat(result.messages()).map(Message::getMessageType)
-			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);
-		assertUsage(result.usage(), 20, 10);
-	}
-
-	@ParameterizedTest(name = "asynchronous: {0}")
-	@ValueSource(booleans = { false, true })
-	void resultOfAChatClientAgentCountsEachModelRound(boolean asynchronous) throws Exception {
-		ScriptedChatModel chatModel = new ScriptedChatModel().usage(10, 5)
-			.replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
-			.reply("Sunny in Paris");
-		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
-		Agent<String, String> agent = ChatClientAgent.of(chatClient);
-
-		AgentRunResult<String> result = result(agent, "Weather in Paris?", RunIdentification.random(), asynchronous);
-
 		assertThat(result.output()).isEqualTo("Sunny in Paris");
 		assertThat(result.messages()).map(Message::getMessageType)
 			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);

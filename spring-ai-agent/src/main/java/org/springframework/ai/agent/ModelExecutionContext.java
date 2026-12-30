@@ -70,10 +70,9 @@ import org.springframework.util.Assert;
  * single update.
  *
  * <p>
- * An agent building its prompts itself, like a
- * {@link org.springframework.ai.agent.chatclient.ChatClientAgent} with the advisors of
- * its client, calls the model with {@link #callModel(List, ChatOptions)}, and appends the
- * messages with {@link #appendModelReply(List, AssistantMessage)} and
+ * An agent building its prompts itself, like a {@code ChatClientAgent} with the advisors
+ * of its client, calls the model with {@link #callModel(List, ChatOptions)}, and appends
+ * the messages with {@link #appendModelReply(List, AssistantMessage)} and
  * {@link #appendToolRound(ToolResponseMessage)}.
  *
  * @author Sebastien Deleuze
