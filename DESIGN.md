@@ -128,7 +128,7 @@ An `AgentLifecycleEvent` carries the path of the context of its agent, so its pa
 ## Graphs
 
 `Node<I, O>` and `Graph<I, O>`, in the `spring-ai-graph` module, have no context type parameter: a node declares the context it needs, and the agent running the graph provides it.
-The `spring-ai-agent-graph` module provides the graph-based agents and their built-in nodes, on top of the `spring-ai-agent` one: its `GraphWalker`, stateless and thread-safe, executes a graph.
+The `spring-ai-agent-graph` module provides the graph-based agents and their built-in nodes, on top of the `spring-ai-agent-core` one: its `GraphWalker`, stateless and thread-safe, executes a graph.
 
 - A node action is `action(I -> O)` or `action(contextType, (I, C) -> O)`.
   `AgentNodes.builder(..)` adds `action((I, ExecutionContext) -> O)` and `actionWithModel((I, ModelExecutionContext) -> O)`.

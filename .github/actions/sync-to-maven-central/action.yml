@@ -32,4 +32,4 @@ runs:
     - name: Await
       uses: ./.github/actions/await-http-resource
       with:
-        url: ${{ format('https://repo.maven.apache.org/maven2/org/springframework/experimental/ai/spring-ai-agent/{0}/spring-ai-agent-{0}.jar', inputs.spring-ai-agent-version) }}
+        url: ${{ format('https://repo.maven.apache.org/maven2/org/springframework/experimental/ai/spring-ai-agent-core/{0}/spring-ai-agent-core-{0}.jar', inputs.spring-ai-agent-version) }}

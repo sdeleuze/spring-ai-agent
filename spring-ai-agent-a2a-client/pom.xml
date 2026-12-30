@@ -23,7 +23,7 @@
 
 		<dependency>
 			<groupId>org.springframework.experimental.ai</groupId>
-			<artifactId>spring-ai-agent</artifactId>
+			<artifactId>spring-ai-agent-core</artifactId>
 			<version>${project.version}</version>
 		</dependency>
 

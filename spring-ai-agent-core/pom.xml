@@ -8,9 +8,9 @@
 		<artifactId>spring-ai-agent-parent</artifactId>
 		<version>${revision}</version>
 	</parent>
-	<artifactId>spring-ai-agent</artifactId>
+	<artifactId>spring-ai-agent-core</artifactId>
 	<packaging>jar</packaging>
-	<name>Spring AI Agent</name>
+	<name>Spring AI Agent Core</name>
 	<description>Agentic abstraction for Spring AI</description>
 	<url>${git.url}</url>
 	<scm>

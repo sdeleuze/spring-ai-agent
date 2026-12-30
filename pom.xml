@@ -19,7 +19,7 @@
 		<module>spring-ai-stream-source-adapter</module>
 		<module>spring-ai-chat-model-frame</module>
 		<module>spring-ai-agent-test</module>
-		<module>spring-ai-agent</module>
+		<module>spring-ai-agent-core</module>
 		<module>spring-ai-agent-chatclient</module>
 		<module>spring-ai-agent-graph</module>
 		<module>spring-ai-agent-session</module>
