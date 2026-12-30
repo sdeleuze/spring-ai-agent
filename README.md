@@ -1,6 +1,6 @@
 # Spring AI Agent
 
-[![Maven Central](https://img.shields.io/maven-central/v/org.springframework.experimental.ai/spring-ai-agent-core)](https://central.sonatype.com/artifact/org.springframework.experimental.ai/spring-ai-agent-core)
+[![Maven Central](https://img.shields.io/maven-central/v/org.springframework.experimental.ai/spring-ai-agent)](https://central.sonatype.com/artifact/org.springframework.experimental.ai/spring-ai-agent)
 
 Spring AI Agent is an incubating dedicated agentic abstraction for [Spring AI](https://github.com/spring-projects/spring-ai).
 It provides agents that compose other agents, graph-based workflows, execution contexts carrying conversation messages, and cross-cutting features like durability and conversation management.
