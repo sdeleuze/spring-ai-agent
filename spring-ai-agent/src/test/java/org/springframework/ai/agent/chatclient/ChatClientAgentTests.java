@@ -92,6 +92,7 @@ import org.springframework.ai.chat.model.frame.ChatModelFrame;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.converter.BeanOutputConverter;
+import org.springframework.ai.converter.StructuredOutputConverter;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 import org.springframework.ai.model.tool.ToolCallingManager;
@@ -563,6 +564,89 @@ class ChatClientAgentTests {
 	}
 
 	@Test
+	void structuredOutputWithGenericType() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("[{\"city\":\"Paris\",\"sunny\":true}]");
+		ParameterizedTypeReference<List<Forecast>> outputType = new ParameterizedTypeReference<>() {
+		};
+		Agent<String, List<Forecast>> agent = ChatClientAgent.builder(ChatClient.create(chatModel))
+			.outputType(outputType)
+			.build();
+
+		assertThat(agent.result("Forecasts?").output()).containsExactly(new Forecast("Paris", true));
+		assertThat(chatModel.lastPrompt().getUserMessage().getText())
+			.contains(new BeanOutputConverter<>(outputType).getFormat());
+		assertThat(agent.getOutputType()).isEqualTo(outputType);
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "false", "true" })
+	void customOutputConverter(boolean modelStreaming) throws Exception {
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}")
+			.reply("Paris;true");
+		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(new WeatherTools()).build();
+		Agent<String, Forecast> agent = ChatClientAgent.builder(chatClient)
+			.outputConverter(Forecast.class, new ForecastConverter())
+			.build();
+
+		AgentRunResult<Forecast> result = (modelStreaming ? agent.run("Forecast for Paris?").result()
+				: agent.result("Forecast for Paris?"));
+
+		assertThat(result.output()).isEqualTo(new Forecast("Paris", true));
+		assertThat(chatModel.getPrompts()).hasSize(2)
+			.allSatisfy(prompt -> assertThat(prompt.getUserMessage().getText()).startsWith("Forecast for Paris?")
+				.contains(ForecastConverter.FORMAT));
+		// The conversation holds the reply as sent by the model
+		assertThat(result.messages()).last().extracting(Message::getText).isEqualTo("Paris;true");
+		assertThat(agent.getOutputType().getType()).isEqualTo(Forecast.class);
+	}
+
+	@Test
+	void customOutputConverterIsPreservedWhenChangingTheInputType() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Paris;true").reply("Paris;false");
+		ChatClientAgent.Builder<String, Forecast> builder = ChatClientAgent.builder(ChatClient.create(chatModel))
+			.outputConverter(Forecast.class, new ForecastConverter());
+
+		assertThat(builder.inputType(Trip.class).build().result(new Trip("Paris")).output())
+			.isEqualTo(new Forecast("Paris", true));
+		assertThat(builder.promptInput().build().result(new Prompt("Forecast for Paris?")).output())
+			.isEqualTo(new Forecast("Paris", false));
+	}
+
+	@Test
+	void customOutputConverterToString() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("<answer>Sunny</answer>");
+		Agent<String, String> agent = ChatClientAgent.builder(ChatClient.create(chatModel))
+			.outputConverter(String.class, new StructuredOutputConverter<>() {
+
+				@Override
+				public String getFormat() {
+					return "Reply in an answer tag";
+				}
+
+				@Override
+				public String convert(String text) {
+					return text.replaceAll("</?answer>", "");
+				}
+			})
+			.build();
+
+		assertThat(agent.result("Weather in Paris?").output()).isEqualTo("Sunny");
+		assertThat(chatModel.lastPrompt().getUserMessage().getText()).contains("Reply in an answer tag");
+	}
+
+	@Test
+	void outputTypeReplacesTheCustomOutputConverter() {
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Paris;true");
+		Agent<String, String> agent = ChatClientAgent.builder(ChatClient.create(chatModel))
+			.outputConverter(Forecast.class, new ForecastConverter())
+			.outputType(String.class)
+			.build();
+
+		assertThat(agent.result("Forecast for Paris?").output()).isEqualTo("Paris;true");
+		assertThat(chatModel.lastPrompt().getUserMessage().getText()).isEqualTo("Forecast for Paris?");
+	}
+
+	@Test
 	void replyIsStoredWithItsMetadata() {
 		AssistantMessage reply = AssistantMessage.builder()
 			.content("Take sunglasses")
@@ -838,6 +922,23 @@ class ChatClientAgentTests {
 	}
 
 	record Forecast(String city, boolean sunny) {
+	}
+
+	static class ForecastConverter implements StructuredOutputConverter<Forecast> {
+
+		static final String FORMAT = "Reply with city;sunny";
+
+		@Override
+		public String getFormat() {
+			return FORMAT;
+		}
+
+		@Override
+		public Forecast convert(String text) {
+			String[] values = text.split(";");
+			return new Forecast(values[0], Boolean.parseBoolean(values[1]));
+		}
+
 	}
 
 	/**

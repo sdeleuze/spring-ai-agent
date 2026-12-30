@@ -46,6 +46,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.converter.BeanOutputConverter;
+import org.springframework.ai.converter.StructuredOutputConverter;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.util.Assert;
 
@@ -121,6 +122,9 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 	 */
 	public static final String TOOL_ROUND = "tool-round";
 
+	private static final ParameterizedTypeReference<String> STRING_TYPE = ParameterizedTypeReference
+		.forType(String.class);
+
 	private final ChatClient chatClient;
 
 	/**
@@ -136,20 +140,17 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 
 	private final Function<I, Prompt> toPrompt;
 
-	private final Class<O> outputType;
-
 	/**
-	 * The structured output converter of the reply, {@code null} for a {@code String}.
+	 * The structured output converter of the reply, {@code null} to return its text, the
+	 * output type being {@code String}.
 	 */
-	private final @Nullable BeanOutputConverter<O> converter;
+	private final @Nullable StructuredOutputConverter<O> outputConverter;
 
 	ChatClientAgent(Builder<I, O> builder) {
-		super(builder, ParameterizedTypeReference.forType(builder.inputType),
-				ParameterizedTypeReference.forType(builder.outputType));
+		super(builder, ParameterizedTypeReference.forType(builder.inputType), builder.outputType);
 		this.chatClient = builder.chatClient;
 		this.toPrompt = builder.toPrompt;
-		this.outputType = builder.outputType;
-		this.converter = (String.class.equals(this.outputType) ? null : new BeanOutputConverter<>(this.outputType));
+		this.outputConverter = builder.outputConverter;
 	}
 
 	/**
@@ -171,10 +172,11 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 	 * Create a builder with {@code String} input and output.
 	 * @see Builder#inputType(Class, Function)
 	 * @see Builder#outputType(Class)
+	 * @see Builder#outputConverter(Class, StructuredOutputConverter)
 	 * @see Builder#promptInput()
 	 */
 	public static Builder<String, String> builder(ChatClient chatClient) {
-		return new Builder<>(chatClient, String.class, s -> Prompt.builder().content(s).build(), String.class);
+		return new Builder<>(chatClient, String.class, s -> Prompt.builder().content(s).build(), STRING_TYPE);
 	}
 
 	@Override
@@ -222,6 +224,7 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 	 * @param inputMessages the input messages to append to the conversation, empty when
 	 * resuming, the conversation already holding them
 	 */
+	@SuppressWarnings("unchecked")
 	private O turn(List<Message> inputMessages, @Nullable ChatOptions options, ModelExecutionContext context) {
 		Conversation conversation = context.getConversation();
 		List<Message> messages = new ArrayList<>(conversation.getMessages());
@@ -236,16 +239,15 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 
 		O output;
 		ChatResponse response;
-		if (this.converter != null) {
-			ResponseEntity<ChatResponse, O> entity = request.call().responseEntity(this.converter);
+		if (this.outputConverter != null) {
+			ResponseEntity<ChatResponse, O> entity = request.call().responseEntity(this.outputConverter);
 			output = Objects.requireNonNull(entity.entity(), "The ChatClient returned no entity");
 			response = Objects.requireNonNull(entity.response(), "The ChatClient returned no ChatResponse");
 		}
 		else {
 			response = Objects.requireNonNull(request.call().chatResponse(), "The ChatClient returned no ChatResponse");
-			output = this.outputType
-				.cast(Objects.requireNonNull(Objects.requireNonNull(response.getResult()).getOutput().getText(),
-						"The ChatClient returned no content"));
+			output = (O) Objects.requireNonNull(Objects.requireNonNull(response.getResult()).getOutput().getText(),
+					"The ChatClient returned no content");
 		}
 		// The last tool round, if its tools returned their result directly
 		checkpointAdvisor.completeTurn(response);
@@ -270,32 +272,76 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 
 		private final Function<I, Prompt> toPrompt;
 
-		private final Class<O> outputType;
+		private final ParameterizedTypeReference<O> outputType;
 
-		private Builder(ChatClient chatClient, Class<I> inputType, Function<I, Prompt> toPrompt, Class<O> outputType) {
+		private final @Nullable StructuredOutputConverter<O> outputConverter;
+
+		private Builder(ChatClient chatClient, Class<I> inputType, Function<I, Prompt> toPrompt,
+				ParameterizedTypeReference<O> outputType) {
 			Assert.notNull(chatClient, "chatClient must not be null");
 			this.chatClient = chatClient;
 			this.inputType = inputType;
 			this.toPrompt = toPrompt;
 			this.outputType = outputType;
+			this.outputConverter = null;
 		}
 
-		private Builder(Builder<?, ?> other, Class<I> inputType, Function<I, Prompt> toPrompt, Class<O> outputType) {
+		private Builder(Builder<?, ?> other, Class<I> inputType, Function<I, Prompt> toPrompt,
+				ParameterizedTypeReference<O> outputType, @Nullable StructuredOutputConverter<O> outputConverter) {
 			super(other);
 			this.chatClient = other.chatClient;
 			this.inputType = inputType;
 			this.toPrompt = toPrompt;
 			this.outputType = outputType;
+			this.outputConverter = outputConverter;
+		}
+
+		/**
+		 * Variant of {@link #outputType(ParameterizedTypeReference)} with a {@code Class}
+		 * type.
+		 */
+		public <O2> Builder<I, O2> outputType(Class<O2> outputType) {
+			Assert.notNull(outputType, "outputType must not be null");
+			return outputType(ParameterizedTypeReference.forType(outputType));
 		}
 
 		/**
 		 * Return a new builder with the given output type, preserving the other settings.
 		 * <p>
-		 * Types other than {@code String} use structured output conversion.
+		 * Types other than {@code String} use structured output conversion, with a
+		 * {@link BeanOutputConverter}.
+		 * @see #outputConverter(ParameterizedTypeReference, StructuredOutputConverter)
 		 */
-		public <O2> Builder<I, O2> outputType(Class<O2> outputType) {
+		public <O2> Builder<I, O2> outputType(ParameterizedTypeReference<O2> outputType) {
 			Assert.notNull(outputType, "outputType must not be null");
-			return new Builder<>(this, this.inputType, this.toPrompt, outputType);
+			return new Builder<>(this, this.inputType, this.toPrompt, outputType,
+					(STRING_TYPE.equals(outputType) ? null : new BeanOutputConverter<>(outputType)));
+		}
+
+		/**
+		 * Variant of
+		 * {@link #outputConverter(ParameterizedTypeReference, StructuredOutputConverter)}
+		 * with a {@code Class} type.
+		 */
+		public <O2> Builder<I, O2> outputConverter(Class<O2> outputType,
+				StructuredOutputConverter<O2> outputConverter) {
+			Assert.notNull(outputType, "outputType must not be null");
+			return outputConverter(ParameterizedTypeReference.forType(outputType), outputConverter);
+		}
+
+		/**
+		 * Return a new builder with the given output type, preserving the other settings,
+		 * the output being created by {@code outputConverter} from the text of the reply,
+		 * including for a {@code String}.
+		 * @param outputType the output type of the agent
+		 * @param outputConverter the converter providing the format instructions sent to
+		 * the model, and converting its reply to the output
+		 */
+		public <O2> Builder<I, O2> outputConverter(ParameterizedTypeReference<O2> outputType,
+				StructuredOutputConverter<O2> outputConverter) {
+			Assert.notNull(outputType, "outputType must not be null");
+			Assert.notNull(outputConverter, "outputConverter must not be null");
+			return new Builder<>(this, this.inputType, this.toPrompt, outputType, outputConverter);
 		}
 
 		/**
@@ -321,7 +367,7 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 			Assert.notNull(inputType, "inputType must not be null");
 			Assert.notNull(inputMapper, "inputMapper must not be null");
 			return new Builder<>(this, inputType, input -> Prompt.builder().content(inputMapper.apply(input)).build(),
-					this.outputType);
+					this.outputType, this.outputConverter);
 		}
 
 		/**
@@ -330,7 +376,7 @@ public class ChatClientAgent<I, O> extends AbstractAgent<I, O> {
 		 * over.
 		 */
 		public Builder<Prompt, O> promptInput() {
-			return new Builder<>(this, Prompt.class, Function.identity(), this.outputType);
+			return new Builder<>(this, Prompt.class, Function.identity(), this.outputType, this.outputConverter);
 		}
 
 		/**
