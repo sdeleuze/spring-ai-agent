@@ -31,10 +31,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
 import org.springframework.ai.agent.RunEvent.RunFailedEvent;
 import org.springframework.ai.agent.RunEvent.RunStartedEvent;
-import org.springframework.ai.agent.graph.GraphAgent;
-import org.springframework.ai.agent.graph.builtins.AgentNodes;
-import org.springframework.ai.graph.Graph;
-import org.springframework.ai.graph.Node;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -407,30 +403,6 @@ class RunLifecycleTests {
 	}
 
 	@Test
-	void subAgentWithRunHooksFailsTheRun() {
-		Node<String, String> work = AgentNodes.builder("work")
-			.inputType(String.class)
-			.outputType(String.class)
-			.action(value -> value)
-			.build();
-		Agent<String, String> inner = GraphAgent.builder(graph(work)).hook(new RecordingHook("inner")).build();
-		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.subAgent("inner", inner)))
-			.hook(new RecordingHook("outer"))
-			.build();
-
-		Throwable thrown = catchThrowable(() -> outer.result("Hi"));
-
-		assertThat(thrown).isInstanceOf(RunException.class)
-			.cause()
-			.isInstanceOf(IllegalStateException.class)
-			.hasMessageContaining("Run hooks");
-		// The subagent is rejected before its context is created, so no hook is invoked
-		// for it
-		assertThat(this.log).containsExactly("outer:onRunStart", "outer:onAgentStart", "outer:onAgentFailure",
-				"outer:onRunFailure");
-	}
-
-	@Test
 	void hookImplementingSeveralInterfacesIsInstalledOnce() {
 		RecordingHook hook = new RecordingHook("a");
 		ExecutionPipeline pipeline = pipeline(hook);
@@ -461,13 +433,6 @@ class RunLifecycleTests {
 
 	private RecordingContext context(ExecutionPipeline pipeline) {
 		return new RecordingContext(pipeline, this.log);
-	}
-
-	private static Graph<String, String> graph(Node<String, String> node) {
-		return Graph.builder()
-			.inputType(String.class)
-			.outputType(String.class)
-			.build(g -> g.edge(g.start, node).edge(node, g.end));
 	}
 
 	/**

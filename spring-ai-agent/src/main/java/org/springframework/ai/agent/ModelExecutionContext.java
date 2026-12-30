@@ -81,7 +81,6 @@ import org.springframework.util.Assert;
  * @author Christian Tzolov
  * @see #call()
  * @see #executeToolCalls(List)
- * @see org.springframework.ai.agent.graph.ModelGraphAgent
  * @see org.springframework.ai.agent.model.ModelEvent
  */
 public final class ModelExecutionContext extends ExecutionContext {

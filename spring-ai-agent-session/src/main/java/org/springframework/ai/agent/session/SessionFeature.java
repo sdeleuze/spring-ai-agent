@@ -26,7 +26,6 @@ import org.springframework.ai.agent.ExecutionPipeline;
 import org.springframework.ai.agent.Feature;
 import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.RunIdentification;
-import org.springframework.ai.agent.SelectionPolicy;
 import org.springframework.ai.agent.TurnHook;
 import org.springframework.ai.agent.conversation.Conversation;
 import org.springframework.ai.agent.conversation.ConversationInterceptor;
@@ -66,9 +65,8 @@ import org.springframework.util.Assert;
  * resumed if a graph node completed, or the model of a chat client requested tool calls,
  * before. All the tool calls of an interrupted request are executed again, including the
  * ones that completed.</li>
- * <li>{@link org.springframework.ai.agent.graph.builtins.AgentNodes#parallel(String, java.util.List, SelectionPolicy)
- * Parallel nodes} are atomic: nothing is stored within their branches, so they are
- * executed again as a whole.</li>
+ * <li>The parallel nodes of a graph are atomic: nothing is stored within their branches,
+ * so they are executed again as a whole.</li>
  * <li>The messages of the completed steps of a failed run stay in the conversation.</li>
  * <li>A session has one run at a time, whose status is given by a {@link TurnService} on
  * the same {@link SessionService}. Another run is refused while one executes, or waits

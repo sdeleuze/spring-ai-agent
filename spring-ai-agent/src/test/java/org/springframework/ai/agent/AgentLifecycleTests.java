@@ -26,17 +26,9 @@ import java.util.function.Function;
 import io.spring.streamsource.Sink;
 import org.junit.jupiter.api.Test;
 
-import org.springframework.ai.agent.AgentLifecycleEvent.AgentCompletedEvent;
-import org.springframework.ai.agent.AgentLifecycleEvent.AgentStartedEvent;
-import org.springframework.ai.agent.RunEvent.RunCompletedEvent;
-import org.springframework.ai.agent.RunEvent.RunStartedEvent;
-import org.springframework.ai.agent.graph.GraphAgent;
-import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.graph.Graph;
-import org.springframework.ai.graph.Node;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -52,71 +44,6 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 class AgentLifecycleTests {
 
 	private final List<String> log = new CopyOnWriteArrayList<>();
-
-	@Test
-	void hooksOfTheParentAgentsAreInvokedBeforeTheOnesOfTheNestedAgent() {
-		Agent<String, String> inner = GraphAgent.builder(graph(echo("work"))).hook(new RecordingHook("inner")).build();
-		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.subAgent("inner", inner)))
-			.hook(new RecordingHook("outer"))
-			.build();
-
-		assertThat(outer.result("Hi").output()).isEqualTo("Hi");
-		assertThat(this.log).containsExactly("outer:onAgentStart@", "outer:onAgentStart@inner/",
-				"inner:onAgentStart@inner/", "outer:onAgentCompletion:Hi@inner/", "inner:onAgentCompletion:Hi@inner/",
-				"outer:onAgentCompletion:Hi@");
-	}
-
-	@Test
-	void nestedAgentPublishesItsLifecycleEventsWithItsPathButNoRunEvents() {
-		List<AgentEvent> outerEvents = new CopyOnWriteArrayList<>();
-		List<AgentEvent> innerEvents = new CopyOnWriteArrayList<>();
-		Agent<String, String> inner = GraphAgent.builder(graph(echo("work")))
-			.listener(AgentListener.of(AgentEvent.class, innerEvents::add))
-			.build();
-		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.subAgent("inner", inner)))
-			.listener(AgentListener.of(AgentEvent.class, outerEvents::add))
-			.build();
-
-		assertThat(outer.result("Hi").output()).isEqualTo("Hi");
-		assertThat(outerEvents).filteredOn(event -> event instanceof RunEvent || event instanceof AgentLifecycleEvent)
-			.map(AgentLifecycleTests::describe)
-			.containsExactly("RunStartedEvent@", "AgentStartedEvent@", "AgentStartedEvent@inner/",
-					"AgentCompletedEvent@inner/", "AgentCompletedEvent@", "RunCompletedEvent@");
-		assertThat(innerEvents).filteredOn(event -> event instanceof RunEvent || event instanceof AgentLifecycleEvent)
-			.map(AgentLifecycleTests::describe)
-			.containsExactly("AgentStartedEvent@inner/", "AgentCompletedEvent@inner/");
-		assertThat(innerEvents).filteredOn(AgentLifecycleEvent.class::isInstance)
-			.allSatisfy(event -> assertThat(((AgentLifecycleEvent) event).path()).isNotEmpty())
-			.contains(new AgentStartedEvent("inner/", "Hi"), new AgentCompletedEvent("inner/", "Hi"));
-		assertThat(outerEvents).filteredOn(AgentStartedEvent.class::isInstance)
-			.first()
-			.satisfies(event -> assertThat(((AgentStartedEvent) event).path()).isEmpty());
-		assertThat(outerEvents).first().isInstanceOf(RunStartedEvent.class);
-		assertThat(outerEvents).last().isInstanceOf(RunCompletedEvent.class);
-	}
-
-	@Test
-	void hookCanOnlyHandleSubAgents() {
-		Agent<String, String> inner = GraphAgent.builder(graph(echo("work"))).build();
-		Graph<String, String> part = graph(AgentNodes.subAgent("inner", inner));
-		AgentLifecycleHook subAgentsOnly = new AgentLifecycleHook() {
-
-			@Override
-			public void onAgentStart(ExecutionContext context) {
-				if (context.getParent() != null) {
-					AgentLifecycleTests.this.log.add("subagent:" + context.getPath());
-				}
-			}
-
-		};
-		Agent<String, String> outer = GraphAgent.builder(graph(AgentNodes.subgraph("part", part)))
-			.hook(subAgentsOnly)
-			.build();
-
-		assertThat(outer.result("Hi").output()).isEqualTo("Hi");
-		// The subgraph is part of the outer agent, not a subagent
-		assertThat(this.log).containsExactly("subagent:part/inner/");
-	}
 
 	@Test
 	void onlyTheContextsOfSubAgentsHaveTheirOwnConversation() {
@@ -470,17 +397,6 @@ class AgentLifecycleTests {
 			builder.installHook(hook);
 		}
 		return builder.build();
-	}
-
-	private static Graph<String, String> graph(Node<String, String> node) {
-		return Graph.builder()
-			.inputType(String.class)
-			.outputType(String.class)
-			.build(g -> g.edge(g.start, node).edge(node, g.end));
-	}
-
-	private static Node<String, String> echo(String name) {
-		return AgentNodes.builder(name).inputType(String.class).outputType(String.class).action(value -> value).build();
 	}
 
 	private static String describe(AgentEvent event) {
