@@ -38,6 +38,13 @@
 		</dependency>
 
 		<!-- Test -->
+		<dependency>
+			<groupId>org.springframework.experimental.ai</groupId>
+			<artifactId>spring-ai-agent-graph</artifactId>
+			<version>${project.version}</version>
+			<scope>test</scope>
+		</dependency>
+
 		<!-- Makes the interrupted runs resumable -->
 		<dependency>
 			<groupId>org.springframework.experimental.ai</groupId>

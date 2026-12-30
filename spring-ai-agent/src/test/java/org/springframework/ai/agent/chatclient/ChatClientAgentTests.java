@@ -16,7 +16,6 @@
 
 package org.springframework.ai.agent.chatclient;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -54,8 +53,6 @@ import org.springframework.ai.agent.TurnProgressedEvent;
 import org.springframework.ai.agent.WeatherTools;
 import org.springframework.ai.agent.conversation.ConversationEvent.MessageEvent;
 import org.springframework.ai.agent.conversation.ConversationInterceptor;
-import org.springframework.ai.agent.graph.GraphAgent;
-import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.model.ModelCallInterceptor;
 import org.springframework.ai.agent.model.ModelEvent.ModelCallStartedEvent;
 import org.springframework.ai.agent.model.ModelEvent.ModelFrameEvent;
@@ -79,7 +76,6 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.MediaPart;
 import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.OpaquePayload;
@@ -93,8 +89,6 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.converter.StructuredOutputConverter;
-import org.springframework.ai.graph.Graph;
-import org.springframework.ai.graph.Node;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.function.FunctionToolCallback;
@@ -466,54 +460,6 @@ class ChatClientAgentTests {
 	}
 
 	@Test
-	void nestedInGraphSeesOuterMessagesAndReportsToOuterFeatures() {
-		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Take sunglasses");
-		Agent<String, String> advisor = ChatClientAgent.of(ChatClient.create(chatModel));
-
-		Node<String, String> context = AgentNodes.builder("context")
-			.inputType(String.class)
-			.outputType(String.class)
-			.action((s, ctx) -> {
-				ctx.getConversation().appendMessages(ctx, List.of(new UserMessage("I am in Paris, it is sunny")));
-				return s;
-			})
-			.build();
-		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			Node<String, String> advise = AgentNodes.subAgent("advise", advisor);
-			g.edge(g.start, context).edge(context, advise).edge(advise, g.end);
-		});
-		List<String> events = new CopyOnWriteArrayList<>();
-		Agent<String, String> agent = GraphAgent.builder(graph).enable(recorder(events)).build();
-
-		assertThat(agent.result("What should I take?").output()).isEqualTo("Take sunglasses");
-		assertThat(texts(chatModel.lastPrompt().getInstructions())).containsExactly("I am in Paris, it is sunny",
-				"What should I take?");
-		assertThat(events).containsExactly("run-started", "agent-started", "agent-started@advise/", "llm",
-				"agent-completed@advise/", "agent-completed", "run-completed");
-	}
-
-	@Test
-	void featuresOfANestedAgentApplyToItsTurnWithoutTheRunEvents() {
-		ScriptedChatModel chatModel = new ScriptedChatModel().reply("Take sunglasses");
-		List<String> nestedEvents = new CopyOnWriteArrayList<>();
-		Agent<String, String> advisor = ChatClientAgent.builder(ChatClient.create(chatModel))
-			.enable(recorder(nestedEvents))
-			.build();
-		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			Node<String, String> advise = AgentNodes.subAgent("advise", advisor);
-			g.edge(g.start, advise).edge(advise, g.end);
-		});
-		List<String> events = new CopyOnWriteArrayList<>();
-		Agent<String, String> agent = GraphAgent.builder(graph).enable(recorder(events)).build();
-
-		assertThat(agent.result("What should I take?").output()).isEqualTo("Take sunglasses");
-		assertThat(events).containsExactly("run-started", "agent-started", "agent-started@advise/", "llm",
-				"agent-completed@advise/", "agent-completed", "run-completed");
-		// A subagent has no run of its own, but an agent lifecycle
-		assertThat(nestedEvents).containsExactly("agent-started@advise/", "llm", "agent-completed@advise/");
-	}
-
-	@Test
 	void structuredOutputStreamed() throws Exception {
 		ScriptedChatModel chatModel = new ScriptedChatModel().reply("{\"city\": \"Paris\", \"sunny\": true}");
 		Agent<String, Forecast> agent = ChatClientAgent.of(ChatClient.create(chatModel), Forecast.class);
@@ -644,33 +590,6 @@ class ChatClientAgentTests {
 
 		assertThat(agent.result("Forecast for Paris?").output()).isEqualTo("Paris;true");
 		assertThat(chatModel.lastPrompt().getUserMessage().getText()).isEqualTo("Forecast for Paris?");
-	}
-
-	@Test
-	void replyIsStoredWithItsMetadata() {
-		AssistantMessage reply = AssistantMessage.builder()
-			.content("Take sunglasses")
-			.properties(Map.of("model", "scripted"))
-			.build();
-		Agent<String, String> advisor = ChatClientAgent.of(ChatClient.create(new ScriptedChatModel().reply(reply)));
-		List<Message> outerMessages = new ArrayList<>();
-		Node<String, String> check = AgentNodes.builder("check")
-			.inputType(String.class)
-			.outputType(String.class)
-			.action((s, ctx) -> {
-				outerMessages.addAll(ctx.getConversation().getMessages());
-				return s;
-			})
-			.build();
-		Graph<String, String> graph = Graph.builder().inputType(String.class).outputType(String.class).build(g -> {
-			Node<String, String> advise = AgentNodes.subAgent("advise", advisor);
-			g.edge(g.start, advise).edge(advise, check).edge(check, g.end);
-		});
-
-		assertThat(GraphAgent.builder(graph).build().result("What should I take?").output())
-			.isEqualTo("Take sunglasses");
-		assertThat(outerMessages).hasSize(2);
-		assertThat(outerMessages.get(1).getMetadata()).containsEntry("model", "scripted");
 	}
 
 	@Test

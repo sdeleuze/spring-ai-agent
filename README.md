@@ -36,6 +36,8 @@ dependencies {
 }
 ```
 
+For graph-based agents, like `GraphAgent` and `ModelGraphAgent`, add the `spring-ai-agent-graph` dependency as well, with the same version.
+
 Snapshots are published on https://repo.spring.io/snapshot.
 
 See the [integration tests](#integration-tests) for more use cases.
@@ -46,7 +48,8 @@ All the dependencies use the `org.springframework.experimental.ai` group id.
 
 | Artifact | Content |
 | --- | --- |
-| `spring-ai-agent` | Agents, graph-based workflows, synchronous and asynchronous runs, execution contexts, events, features and model streaming, under `org.springframework.ai.agent` |
+| `spring-ai-agent` | Agents, synchronous and asynchronous runs, execution contexts, events, features and model streaming, under `org.springframework.ai.agent` |
+| `spring-ai-agent-graph` | `GraphAgent` and `ModelGraphAgent`, to build graph-based workflows and agents, with their built-in nodes and Kotlin DSL, under `org.springframework.ai.agent.graph` |
 | `spring-ai-agent-session` | `SessionFeature`, to keep conversations in a spring-ai-session `SessionService`, and optionally the checkpoints to resume a run after a crash or an interruption |
 | `spring-ai-agent-a2a-client` | `A2ARemoteAgent` and `A2ANativeRemoteAgent`, to call a remote A2A (Agent2Agent) agent as a Spring AI agent, under `org.springframework.ai.agent.a2a.client` |
 | `spring-ai-agent-a2a-server` | `AgentExecutorAdapter` and `ConvertingAgent`, to expose a Spring AI agent as a remote-callable A2A agent, under `org.springframework.ai.agent.a2a.server` |

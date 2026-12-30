@@ -34,7 +34,6 @@ package org.springframework.ai.agent;
  * @see ExecutionPipeline#intercept(Class, Object)
  * @see org.springframework.ai.agent.model.ModelCallInterceptor
  * @see org.springframework.ai.agent.tools.ToolCallInterceptor
- * @see org.springframework.ai.agent.graph.NodeInterceptor
  * @see org.springframework.ai.agent.conversation.ConversationInterceptor
  */
 public interface AgentInterceptor<J> {

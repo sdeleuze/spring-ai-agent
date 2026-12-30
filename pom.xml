@@ -20,6 +20,7 @@
 		<module>spring-ai-chat-model-frame</module>
 		<module>spring-ai-agent-test</module>
 		<module>spring-ai-agent</module>
+		<module>spring-ai-agent-graph</module>
 		<module>spring-ai-agent-session</module>
 		<module>spring-ai-agent-a2a-test-support</module>
 		<module>spring-ai-agent-a2a-client</module>

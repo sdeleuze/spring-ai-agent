@@ -52,8 +52,7 @@ import org.springframework.util.Assert;
  *
  * <p>
  * For a subgraph sharing its agent's conversation, see
- * {@link org.springframework.ai.agent.graph.builtins.AgentNodes#subgraph(String, org.springframework.ai.graph.Graph)
- * AgentNodes.subgraph}.
+ * {@link ExecutionContext#nested(String)}.
  *
  * @author Sebastien Deleuze
  * @author Eric Bottard

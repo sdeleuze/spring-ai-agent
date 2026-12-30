@@ -30,8 +30,7 @@ import org.springframework.util.Assert;
 
 /**
  * Decides which parallel branch results to return and when to stop waiting, used by
- * {@link org.springframework.ai.agent.graph.builtins.AgentNodes#parallel(String, List, SelectionPolicy)
- * parallel nodes}.
+ * {@link ParallelExecution}, typically for the parallel nodes of a graph.
  *
  * <p>
  * Built-in policies select:

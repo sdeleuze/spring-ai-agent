@@ -223,9 +223,8 @@ public class ExecutionContext {
 
 	/**
 	 * Create a context nested in this one for a fragment of the same agent, like a
-	 * {@link org.springframework.ai.agent.graph.builtins.AgentNodes#subgraph subgraph},
-	 * sharing the conversation and the pipeline of this context, and taking over its
-	 * pending resume state.
+	 * subgraph, sharing the conversation and the pipeline of this context, and taking
+	 * over its pending resume state.
 	 * <p>
 	 * The nested context is of the same kind as this context, see
 	 * {@link #nested(String, ExecutionContextPropagation)}.

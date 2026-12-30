@@ -43,8 +43,7 @@ import org.springframework.util.Assert;
 /**
  * Engine running {@link Branch branches} concurrently, each on its own thread and nested
  * context, until a {@link SelectionPolicy} selects some of them, typically for the
- * {@link org.springframework.ai.agent.graph.builtins.AgentNodes#parallel(String, java.util.List, SelectionPolicy)
- * parallel nodes}.
+ * parallel nodes of a graph.
  *
  * <p>
  * Branch contexts are named {@code name[branch]}, have the {@link #BRANCH} attribute, and
