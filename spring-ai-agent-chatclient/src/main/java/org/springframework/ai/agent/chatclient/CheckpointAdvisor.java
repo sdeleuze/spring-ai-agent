@@ -18,6 +18,7 @@ package org.springframework.ai.agent.chatclient;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.ai.agent.ModelExecutionContext;
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -27,7 +28,9 @@ import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
-import org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.TextPart;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.model.tool.ToolExecutionResult;
@@ -77,14 +80,15 @@ class CheckpointAdvisor implements CallAdvisor {
 				|| !generations.stream().allMatch(CheckpointAdvisor::isReturnDirect)) {
 			return;
 		}
-		List<ToolResponse> responses = new ArrayList<>();
+		List<MessagePart> responses = new ArrayList<>();
 		for (Generation generation : generations) {
 			String id = generation.getMetadata().getOrDefault(ToolExecutionResult.METADATA_TOOL_ID, "");
 			String name = generation.getMetadata().getOrDefault(ToolExecutionResult.METADATA_TOOL_NAME, "");
 			String data = generation.getOutput().getText();
-			responses.add(new ToolResponse(id, name, (data != null ? data : "")));
+			responses.add(new ToolResultPart(id, name, List.of(TextPart.of(data != null ? data : "")), false, null,
+					Map.of()));
 		}
-		completeRound(ToolResponseMessage.builder().responses(responses).build());
+		completeRound(ToolResponseMessage.builder().parts(responses).build());
 	}
 
 	private static boolean isReturnDirect(Generation generation) {

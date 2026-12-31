@@ -39,7 +39,9 @@ import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
-import org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.TextPart;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.model.frame.ChatModelFrame;
@@ -419,11 +421,12 @@ public final class ModelExecutionContext extends ExecutionContext {
 		if (request == null) {
 			return false;
 		}
-		List<ToolResponse> responses = request.getToolCalls()
+		List<MessagePart> responses = request.getToolCalls()
 			.stream()
-			.map(toolCall -> new ToolResponse(toolCall.id(), toolCall.name(), NO_TOOL_RESULT))
+			.<MessagePart>map(toolCall -> new ToolResultPart(toolCall.id(), toolCall.name(),
+					List.of(TextPart.of(NO_TOOL_RESULT)), false, null, Map.of()))
 			.toList();
-		ToolResponseMessage results = ToolResponseMessage.builder().responses(responses).build();
+		ToolResponseMessage results = ToolResponseMessage.builder().parts(responses).build();
 		getConversation().appendMessages(this, List.of(request, results));
 		return true;
 	}
@@ -500,10 +503,11 @@ public final class ModelExecutionContext extends ExecutionContext {
 	 * ExecutionContext)
 	 */
 	public ToolResponseMessage executeToolCalls(List<ToolCall> toolCalls) {
-		List<ToolResponse> responses = toolCalls.stream()
-			.map(toolCall -> new ToolResponse(toolCall.id(), toolCall.name(), executeToolCall(toolCall)))
-			.toList();
-		ToolResponseMessage results = ToolResponseMessage.builder().responses(responses).build();
+		List<MessagePart> responses = toolCalls.stream().<MessagePart>map(toolCall -> {
+			String s = executeToolCall(toolCall);
+			return new ToolResultPart(toolCall.id(), toolCall.name(), List.of(TextPart.of(s)), false, null, Map.of());
+		}).toList();
+		ToolResponseMessage results = ToolResponseMessage.builder().parts(responses).build();
 		AssistantMessage request = getPendingToolCallRequest();
 		if (request != null && request.getToolCalls().equals(toolCalls)) {
 			appendToolRound(results);

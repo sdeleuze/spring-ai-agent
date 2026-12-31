@@ -42,6 +42,7 @@ import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 import org.springframework.core.ParameterizedTypeReference;
@@ -86,7 +87,7 @@ public final class AgentNodes {
 	public static Node<String, AssistantMessage> callModel(String name) {
 		return builder(name).inputType(String.class)
 			.outputType(AssistantMessage.class)
-			.actionWithModel((input, ctx) -> ctx.call(new UserMessage(input)))
+			.actionWithModel((input, ctx) -> ctx.call(UserMessage.builder().part(TextPart.of(input)).build()))
 			.build();
 	}
 
@@ -110,7 +111,8 @@ public final class AgentNodes {
 				.getType());
 		return builder(name).inputType(String.class)
 			.outputType(type)
-			.actionWithModel((input, ctx) -> ctx.callStructured(new UserMessage(input), outputType))
+			.actionWithModel((input, ctx) -> ctx.callStructured(UserMessage.builder().part(TextPart.of(input)).build(),
+					outputType))
 			.build();
 	}
 

@@ -30,6 +30,7 @@ import reactor.core.publisher.Flux;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.metadata.Usage;
@@ -68,7 +69,7 @@ public class ScriptedChatModel implements ChatModel {
 	 * @return this model, for chaining
 	 */
 	public ScriptedChatModel reply(String text) {
-		return reply(new AssistantMessage(text));
+		return reply(AssistantMessage.builder().part(TextPart.of(text)).build());
 	}
 
 	/**
@@ -90,7 +91,7 @@ public class ScriptedChatModel implements ChatModel {
 	public synchronized ScriptedChatModel replyWithToolCall(String toolName, String arguments) {
 		ToolCall toolCall = new ToolCall("call-" + (this.replies.size() + 1), "function", toolName, arguments);
 		AssistantMessage reply = AssistantMessage.builder()
-			.content("")
+			.part(TextPart.of(""))
 			.properties(Map.of())
 			.toolCalls(List.of(toolCall))
 			.build();
@@ -107,7 +108,7 @@ public class ScriptedChatModel implements ChatModel {
 	 * @return this model, for chaining
 	 */
 	public ScriptedChatModel replyWhen(String promptContaining, String text) {
-		AssistantMessage reply = new AssistantMessage(text);
+		AssistantMessage reply = AssistantMessage.builder().part(TextPart.of(text)).build();
 		return replyWhen(promptContaining, () -> reply);
 	}
 
@@ -200,7 +201,7 @@ public class ScriptedChatModel implements ChatModel {
 		for (int i = 0; i < words.size(); i++) {
 			boolean last = (i == words.size() - 1);
 			AssistantMessage chunk = AssistantMessage.builder()
-				.content(words.get(i))
+				.part(TextPart.of(words.get(i)))
 				.properties(Map.of())
 				.toolCalls(last ? reply.getToolCalls() : List.of())
 				.build();
