@@ -1401,6 +1401,44 @@ class RunResumptionTests {
 	}
 
 	/**
+	 * The subgraph or subagent is interrupted before its first checkpoint.
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void answerLeftByTheInterruptedNodeIsNotGivenToTheNextOne(boolean subAgent) {
+		AtomicBoolean asked = new AtomicBoolean();
+		Node<String, String> convert = AgentNodes.builder("convert")
+			.inputType(String.class)
+			.outputType(String.class)
+			.action((amount, ctx) -> {
+				if (!asked.getAndSet(true)) {
+					throw new InteractionRequiredException("No rate, retry?", ctx.getRunId(), ctx.getPath());
+				}
+				return amount;
+			})
+			.build();
+		Node<String, String> approve = AgentNodes.interrupt("approve", String.class, String.class,
+				amount -> "Pay " + amount + "?");
+		Graph<String, String> graph = Graph.sequence(convert).then(approve).build();
+		Node<String, String> payment = subAgent ? AgentNodes.subAgent("payment", GraphAgent.builder(graph).build())
+				: AgentNodes.subgraph("payment", graph);
+		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(prepare()).then(payment).build())
+			.enable(checkpointing())
+			.build();
+
+		RunIdentification runId = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("10 EUR"))
+			.actual()
+			.getRunId();
+		InteractionRequiredException second = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.resumeResult(runId, "retry"))
+			.actual();
+
+		assertThat(second.getPayload()).isEqualTo("Pay 10 EUR?");
+		assertThat(agent.resumeResult(runId, "approved").output()).isEqualTo("approved");
+	}
+
+	/**
 	 * An agent exposed as a tool, interrupted after its first node: the tool call is
 	 * executed again, and the agent goes on after its first node.
 	 */
