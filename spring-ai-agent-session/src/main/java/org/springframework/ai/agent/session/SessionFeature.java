@@ -63,8 +63,8 @@ import org.springframework.util.Assert;
  * <li>A run interrupted by an {@link InteractionRequiredException} resumes from its last
  * completed step too, executing again the one that interrupted it, so it can only be
  * resumed if a graph node completed, or the model of a chat client requested tool calls,
- * before. All the tool calls of an interrupted request are executed again, including the
- * ones that completed.</li>
+ * before. The tool calls of an interrupted request that completed before the interruption
+ * are not executed again.</li>
  * <li>The parallel nodes of a graph are atomic: nothing is stored within their branches,
  * so they are executed again as a whole.</li>
  * <li>The messages of the completed steps of a failed run stay in the conversation.</li>
