@@ -2268,7 +2268,7 @@ class RunResumptionTests {
 		this.sessions.appendEvent(CheckpointEvents.create(runId,
 				new ParentResumeState(null, Map.of(), null, NullNode.instance, "inner", leaf)));
 
-		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.resumeResult(runId, "ignored"))
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("ignored", runId))
 			.havingRootCause()
 			.isInstanceOf(IllegalStateException.class)
 			.withMessage("reconstructed context input cannot be null");

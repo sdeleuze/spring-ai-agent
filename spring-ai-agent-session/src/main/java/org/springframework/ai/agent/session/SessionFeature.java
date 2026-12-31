@@ -65,6 +65,9 @@ import org.springframework.util.Assert;
  * resumed if a graph node completed, or the model of a chat client requested tool calls,
  * before. The tool calls of an interrupted request that completed before the interruption
  * are not executed again.</li>
+ * <li>An answer is refused unless the session waits for it. A run that failed, even after
+ * an answer, only resumes when called again with its input, and asks its question again
+ * if the answered step did not complete.</li>
  * <li>The parallel nodes of a graph are atomic: nothing is stored within their branches,
  * so they are executed again as a whole.</li>
  * <li>The messages of the completed steps of a failed run stay in the conversation.</li>
