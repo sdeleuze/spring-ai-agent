@@ -63,6 +63,12 @@ public class ToolsContext {
 		Assert.state(duplicateToolNames.isEmpty(),
 				() -> "Multiple tools with the same name (" + String.join(", ", duplicateToolNames)
 						+ "), check the tools of the agent and of the model default options");
+		List<String> usingReturnDirect = toolCallbacks.stream()
+			.filter(tc -> tc.getToolMetadata().returnDirect())
+			.map(tc -> tc.getToolDefinition().name())
+			.toList();
+		Assert.state(usingReturnDirect.isEmpty(), () -> "Tools configured as returnDirect=true are not supported: "
+				+ String.join(", ", usingReturnDirect));
 		this.toolCallbacks = List.copyOf(toolCallbacks);
 		this.toolCallbackResolver = new StaticToolCallbackResolver(this.toolCallbacks);
 	}

@@ -32,6 +32,7 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.ai.tool.function.FunctionToolCallback;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -52,6 +53,18 @@ class ToolsContextTests {
 	void toolsWithTheSameNameAreRejected() {
 		assertThatIllegalStateException().isThrownBy(() -> new ToolsContext(List.of(this.search, tool("search"))))
 			.withMessageContaining("Multiple tools with the same name (search)");
+	}
+
+	@Test
+	void toolsWithReturnDirectAreRejected() {
+		ToolCallback returnDirect = FunctionToolCallback.builder("lookup", (String input) -> input)
+			.description("A tool")
+			.inputType(String.class)
+			.toolMetadata(ToolMetadata.builder().returnDirect(true).build())
+			.build();
+
+		assertThatIllegalStateException().isThrownBy(() -> new ToolsContext(List.of(this.search, returnDirect)))
+			.withMessage("Tools configured as returnDirect=true are not supported: lookup");
 	}
 
 	@Test

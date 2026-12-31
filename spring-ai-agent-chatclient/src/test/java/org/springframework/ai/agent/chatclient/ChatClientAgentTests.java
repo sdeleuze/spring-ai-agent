@@ -92,7 +92,6 @@ import org.springframework.ai.converter.StructuredOutputConverter;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.function.FunctionToolCallback;
-import org.springframework.ai.tool.metadata.ToolMetadata;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.Ordered;
@@ -707,44 +706,6 @@ class ChatClientAgentTests {
 		assertThat(thrown).isInstanceOf(RunException.class);
 		assertThat(appended).isEmpty();
 		assertThat(published).isEmpty();
-	}
-
-	@ParameterizedTest
-	@CsvSource({ "false", "true" })
-	void toolRoundReturningDirectlyIsAppended(boolean modelStreaming) throws Exception {
-		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("getWeather", "{\"city\":\"Paris\"}");
-		ToolCallback weatherTool = FunctionToolCallback
-			.builder("getWeather", (Map<String, String> input) -> "Sunny in " + input.get("city"))
-			.description("Get the weather of a city")
-			.inputType(new ParameterizedTypeReference<Map<String, String>>() {
-			})
-			.toolMetadata(ToolMetadata.builder().returnDirect(true).build())
-			.build();
-		ChatClient chatClient = ChatClient.builder(chatModel).defaultToolCallbacks(weatherTool).build();
-		List<AgentEvent> events = new CopyOnWriteArrayList<>();
-		Agent<String, String> agent = ChatClientAgent.builder(chatClient)
-			.listener(AgentListener.of(AgentEvent.class, events::add))
-			.build();
-
-		AgentRunResult<String> result = (modelStreaming ? agent.run("Weather in Paris?").result()
-				: agent.result("Weather in Paris?"));
-
-		assertThat(result.output()).isEqualTo("\"Sunny in Paris\"");
-		assertThat(result.messages()).extracting(Message::getMessageType)
-			.containsExactly(MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);
-		assertThat(((AssistantMessage) result.messages().get(1)).getToolCalls()).singleElement()
-			.satisfies(toolCall -> assertThat(toolCall.name()).isEqualTo("getWeather"));
-		assertThat(((ToolResponseMessage) result.messages().get(2)).getResponses()).singleElement()
-			.satisfies(response -> {
-				assertThat(response.name()).isEqualTo("getWeather");
-				assertThat(response.responseData()).isEqualTo("\"Sunny in Paris\"");
-			});
-		assertThat(events).filteredOn(MessageEvent.class::isInstance)
-			.extracting(event -> ((MessageEvent) event).message())
-			.containsExactlyElementsOf(result.messages());
-		assertThat(events).filteredOn(TurnProgressedEvent.class::isInstance)
-			.containsExactly(new TurnProgressedEvent("", ChatClientAgent.TOOL_CALL_REQUEST),
-					new TurnProgressedEvent("", ChatClientAgent.TOOL_ROUND));
 	}
 
 	@ParameterizedTest
