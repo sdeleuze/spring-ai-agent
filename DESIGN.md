@@ -531,7 +531,8 @@ They must be thread-safe, since they run concurrently within [parallel branches]
   A tool call that failed the run is executed again as is, like with a `ModelGraphAgent`, so one that cannot succeed, like the one of an unknown tool, requires a new run id.
   The `ChatOptions` of a call are not restored, so a tool only provided there cannot be executed on resume.
 - **How a run resumes**: at any nesting depth, where it left off.
-  A graph follows its edges again from the output of the last completed node, so its edge conditions and transformers must be pure.
+  A graph follows its edges again from the output of the last completed node, or from its input if none completed, so its edge conditions and transformers must be pure.
+  The next node is executed again, and an agent or a subgraph it was running, whatever its name, resumes when it is started again.
   A [parallel node](#parallel-execution) is atomic: it is executed again as a whole.
 - **Human in the loop**: `AgentNodes.interrupt(..)`, or a tool throwing an `InteractionRequiredException`, pauses the run with a question.
   `result(..)` throws the exception, and an asynchronous run ends with a `RunInterruptedEvent`.
@@ -625,7 +626,7 @@ Setting an attribute twice on the same context fails, except that the factory of
 ## Known limitations
 
 - **Parallel branches.** `ThreadLocal`s, like the ones of tracing or logging, are not propagated to their threads.
-- **Agents as tools.** The context of a subagent exposed as a tool is named after the tool, which is neither the name of a graph node nor unique when the model calls it more than once.
-  A `ChatClientAgent` resumes from a checkpoint taken inside it when it is the only agent tool called by the request, while resuming may fail with several ones, or under a `ModelGraphAgent`.
+- **Agents as tools.** The context of a subagent exposed as a tool is named after the tool, which is not unique when the model calls it more than once.
+  All the tool calls of a request are executed again on resume, so resuming may fail when it calls several agents.
 - **Reactor.** Model streaming currently adapts the Reactor `Flux` of `ChatModel#stream` to a `Source`, consumed on the agent thread.
   The target is to replace this Reactor-based infrastructure with a pure `Source` one in Spring AI 3.0.

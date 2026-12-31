@@ -52,6 +52,7 @@ import org.springframework.ai.agent.AgentRunResult;
 import org.springframework.ai.agent.AttributeKey;
 import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.ExecutionContextPropagation;
+import org.springframework.ai.agent.Feature;
 import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.ParentResumeState;
 import org.springframework.ai.agent.ResumeState;
@@ -98,6 +99,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.util.Assert;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -118,6 +120,11 @@ class RunResumptionTests {
 
 	private static final SerializableStorage.Key<Boolean> VISITED = SerializableStorage.Key.of("visited",
 			Boolean.class);
+
+	/**
+	 * The answer making the {@link #bookingTool(List) booking tool} fail.
+	 */
+	private static final String BOOKING_FAILURE = "failure";
 
 	@AutoClose
 	private final TestSessionStore store;
@@ -1401,6 +1408,220 @@ class RunResumptionTests {
 	}
 
 	/**
+	 * An agent exposed as a tool, interrupted after its first node: the tool call is
+	 * executed again, and the agent goes on after its first node.
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void resumesAnAgentToolInterruptedAfterItsFirstNode(boolean graph) {
+		List<String> prepared = new ArrayList<>();
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("book", "{\"cities\":\"Lisbon\"}")
+			.reply("The trip is booked");
+		Agent<String, String> agent = toolCallingAgent(graph, chatModel, bookingTool(prepared));
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Book a trip to Lisbon"))
+			.actual();
+		assertThat(e.getPayload()).isEqualTo("Confirm Trip to Lisbon?");
+
+		AgentRunResult<String> result = agent.resumeResult(e.getRunId(), "confirmed");
+
+		assertThat(result.output()).isEqualTo("The trip is booked");
+		assertThat(prepared).containsExactly("Lisbon");
+		assertThat(chatModel.getPrompts()).hasSize(2);
+		assertThat(toolResults(result)).containsExactly("\"Trip to Lisbon is confirmed\"");
+	}
+
+	/**
+	 * The results of a round are not taken for the ones of the next one, even when the
+	 * model sends the same request again, here without tool call id.
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void resumesAnAgentToolCalledAgainByAnIdenticalRequest(boolean graph) {
+		List<String> prepared = new ArrayList<>();
+		ScriptedChatModel chatModel = new ScriptedChatModel().reply(toolCallRequest(toolCall("", "book", "Lisbon")))
+			.reply(toolCallRequest(toolCall("", "book", "Lisbon")))
+			.reply("The trips are booked");
+		Agent<String, String> agent = toolCallingAgent(graph, chatModel, bookingTool(prepared));
+
+		RunIdentification runId = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Book two trips to Lisbon"))
+			.actual()
+			.getRunId();
+		assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.resumeResult(runId, "confirmed"));
+
+		AgentRunResult<String> result = agent.resumeResult(runId, "cancelled");
+
+		assertThat(toolResults(result)).containsExactly("\"Trip to Lisbon is confirmed\"",
+				"\"Trip to Lisbon is cancelled\"");
+		assertThat(prepared).containsExactly("Lisbon", "Lisbon");
+		assertThat(chatModel.getPrompts()).hasSize(3);
+	}
+
+	@Test
+	void resumesAnAgentToolOfAToolCallLoopWalkedAsASubgraph() {
+		List<String> prepared = new ArrayList<>();
+		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("book", "{\"cities\":\"Lisbon\"}")
+			.reply("The trip is booked");
+		Graph<String, String> graph = Graph.sequence(AgentNodes.subgraph("trip", ToolCallLoop.create())).build();
+		Agent<String, String> agent = ModelGraphAgent.builder(graph, chatModel)
+			.toolCallbacks(bookingTool(prepared))
+			.enable(checkpointing())
+			.build();
+
+		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Book a trip to Lisbon"))
+			.actual();
+		assertThat(e.getPath()).isEqualTo("trip/book/");
+
+		AgentRunResult<String> result = agent.resumeResult(e.getRunId(), "confirmed");
+
+		assertThat(toolResults(result)).containsExactly("\"Trip to Lisbon is confirmed\"");
+		assertThat(prepared).containsExactly("Lisbon");
+		assertThat(chatModel.getPrompts()).hasSize(2);
+	}
+
+	/**
+	 * The guard agent, executed again before the agent called as a tool, gets neither its
+	 * state nor its answer.
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void resumesAnAgentToolWhoseInterceptorRunsAnotherAgent(boolean graph) {
+		List<String> guarded = new ArrayList<>();
+		Agent<String, String> guard = GraphAgent.builder(Graph.sequence(prepare()).build()).build();
+		ToolCallInterceptor interceptor = (joinPoint, name, arguments, context) -> {
+			guarded.add(guard.nestedResult(name, context, "guard").output());
+			return joinPoint.proceed(name, arguments, context);
+		};
+		List<String> prepared = new ArrayList<>();
+		ScriptedChatModel chatModel = new ScriptedChatModel()
+			.reply(toolCallRequest(toolCall("call-1", "book", "Lisbon")))
+			.reply("The trip is booked");
+		Agent<String, String> agent = toolCallingAgent(graph, chatModel,
+				pipeline -> pipeline.installInterceptor(interceptor), bookingTool(prepared));
+
+		RunIdentification runId = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Book a trip to Lisbon"))
+			.actual()
+			.getRunId();
+		AgentRunResult<String> result = agent.resumeResult(runId, "confirmed");
+
+		assertThat(toolResults(result)).containsExactly("\"Trip to Lisbon is confirmed\"");
+		assertThat(prepared).containsExactly("Lisbon");
+		assertThat(guarded).containsExactly("book", "book");
+	}
+
+	/**
+	 * The interceptor runs an agent of several steps, which fails after the first one.
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void resumesTheAgentAnInterceptorWasRunning(boolean graph) {
+		AtomicBoolean failing = new AtomicBoolean(true);
+		List<String> executed = new ArrayList<>();
+		Agent<String, String> guard = GraphAgent
+			.builder(Graph.sequence(step("assess", executed, new AtomicBoolean()))
+				.then(step("decide", executed, failing))
+				.build())
+			.build();
+		ToolCallInterceptor interceptor = (joinPoint, name, arguments, context) -> {
+			guard.nestedResult(name, context, "guard");
+			return joinPoint.proceed(name, arguments, context);
+		};
+		ScriptedChatModel chatModel = new ScriptedChatModel()
+			.reply(toolCallRequest(toolCall("call-1", "book", "Lisbon")))
+			.reply("The trip is booked");
+		Agent<String, String> agent = toolCallingAgent(graph, chatModel,
+				pipeline -> pipeline.installInterceptor(interceptor), recordingTool(executed));
+		RunIdentification runId = RunIdentification.random();
+		assertThatExceptionOfType(RunException.class).isThrownBy(() -> agent.result("Book a trip to Lisbon", runId));
+
+		failing.set(false);
+		AgentRunResult<String> result = agent.result("Book a trip to Lisbon", runId);
+
+		assertThat(result.output()).isEqualTo("The trip is booked");
+		assertThat(executed).containsExactly("assess", "decide", "decide", "Lisbon");
+	}
+
+	/**
+	 * Resumed with an answer, so without input, inside the first node of the graph.
+	 */
+	@Test
+	void resumesTwiceInsideTheFirstNode() {
+		Node<String, String> city = AgentNodes.interrupt("city", String.class, String.class, input -> "Which city?");
+		Node<String, String> hotel = AgentNodes.interrupt("hotel", String.class, String.class, input -> "Which hotel?");
+		Agent<String, String> trip = GraphAgent.builder(Graph.sequence(prepare()).then(city).then(hotel).build())
+			.build();
+		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(AgentNodes.subAgent("trip", trip)).build())
+			.enable(checkpointing())
+			.build();
+		RunIdentification runId = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Book a trip"))
+			.actual()
+			.getRunId();
+
+		assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.resumeResult(runId, "Lisbon"))
+			.satisfies(e -> assertThat(e.getPayload()).isEqualTo("Which hotel?"));
+
+		assertThat(agent.resumeResult(runId, "Ritz").output()).isEqualTo("Ritz");
+	}
+
+	private static ToolCallback recordingTool(List<String> executed) {
+		return FunctionToolCallback.builder("book", (Question question) -> {
+			executed.add(question.cities());
+			return "Trip to " + question.cities();
+		}).inputType(Question.class).build();
+	}
+
+	private static Node<String, String> step(String name, List<String> executed, AtomicBoolean failing) {
+		return AgentNodes.builder(name).inputType(String.class).outputType(String.class).action(input -> {
+			executed.add(name);
+			Assert.state(!failing.get(), "simulated failure");
+			return input;
+		}).build();
+	}
+
+	/**
+	 * A custom node resumes inside the agent it was running, whatever its name.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "book", "hotel" })
+	void resumesTheAgentACustomNodeWasRunning(String name) {
+		List<String> executed = new ArrayList<>();
+		Node<String, String> reserve = AgentNodes.builder("reserve")
+			.inputType(String.class)
+			.outputType(String.class)
+			.action(city -> {
+				executed.add(city);
+				return city;
+			})
+			.build();
+		Node<String, String> approve = AgentNodes.interrupt("approve", String.class, String.class,
+				city -> "Approve " + city + "?");
+		Agent<String, String> hotel = GraphAgent.builder(Graph.sequence(reserve).then(approve).build()).build();
+		Node<String, String> book = AgentNodes.builder("book")
+			.inputType(String.class)
+			.outputType(String.class)
+			.action((city, ctx) -> "Hotel " + hotel.nestedResult(city, ctx, name).output())
+			.build();
+		Agent<String, String> agent = GraphAgent.builder(Graph.sequence(prepare()).then(book).build())
+			.enable(checkpointing())
+			.build();
+
+		RunIdentification runId = assertThatExceptionOfType(InteractionRequiredException.class)
+			.isThrownBy(() -> agent.result("Lisbon"))
+			.actual()
+			.getRunId();
+
+		assertThat(agent.resumeResult(runId, "approved").output()).isEqualTo("Hotel approved");
+		assertThat(executed).containsExactly("Lisbon");
+	}
+
+	/**
 	 * The subgraph or subagent is interrupted before its first checkpoint.
 	 */
 	@ParameterizedTest
@@ -1439,17 +1660,15 @@ class RunResumptionTests {
 	}
 
 	/**
-	 * An agent exposed as a tool, interrupted after its first node: the tool call is
-	 * executed again, and the agent goes on after its first node.
+	 * An agent exposed as a tool preparing a trip in a first node, and asking to confirm
+	 * it in a second one.
 	 */
-	@Test
-	void chatClientAgentResumesAnAgentToolInterruptedAfterItsFirstNode() {
-		AtomicInteger prepared = new AtomicInteger();
+	private static ToolCallback bookingTool(List<String> prepared) {
 		Node<Question, String> prepare = AgentNodes.builder("prepare")
 			.inputType(Question.class)
 			.outputType(String.class)
 			.action(q -> {
-				prepared.incrementAndGet();
+				prepared.add(q.cities());
 				return "Trip to " + q.cities();
 			})
 			.build();
@@ -1461,29 +1680,46 @@ class RunResumptionTests {
 				if (confirmation == null) {
 					throw new InteractionRequiredException("Confirm " + trip + "?", ctx.getRunId(), ctx.getPath());
 				}
+				if (confirmation.equals(BOOKING_FAILURE)) {
+					throw new IllegalStateException("Booking service down");
+				}
 				return trip + " is " + confirmation;
 			})
 			.build();
-		Agent<Question, String> booking = GraphAgent.builder(Graph.sequence(prepare).then(confirm).build())
+		return AgentTools.asToolCallback(GraphAgent.builder(Graph.sequence(prepare).then(confirm).build())
 			.name("book")
 			.description("Books a trip")
-			.build();
-		ScriptedChatModel chatModel = new ScriptedChatModel().replyWithToolCall("book", "{\"cities\":\"Lisbon\"}")
-			.reply("The trip is booked");
-		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools(AgentTools.asToolCallback(booking)).build();
-		Agent<String, String> agent = ChatClientAgent.builder(chatClient).enable(checkpointing()).build();
+			.build());
+	}
 
-		InteractionRequiredException e = assertThatExceptionOfType(InteractionRequiredException.class)
-			.isThrownBy(() -> agent.result("Book a trip to Lisbon"))
-			.actual();
-		assertThat(e.getPayload()).isEqualTo("Confirm Trip to Lisbon?");
+	/**
+	 * An agent with checkpointing and the given tools, whose tool loop is the one of a
+	 * graph or of a {@link ChatClient}.
+	 */
+	private Agent<String, String> toolCallingAgent(boolean graph, ScriptedChatModel chatModel, ToolCallback... tools) {
+		return toolCallingAgent(graph, chatModel, pipeline -> {
+		}, tools);
+	}
 
-		AgentRunResult<String> result = agent.resumeResult(e.getRunId(), "confirmed");
+	private Agent<String, String> toolCallingAgent(boolean graph, ScriptedChatModel chatModel, Feature feature,
+			ToolCallback... tools) {
+		if (graph) {
+			return ModelGraphAgent.builder(ToolCallLoop.create(), chatModel)
+				.toolCallbacks(tools)
+				.enable(feature)
+				.enable(checkpointing())
+				.build();
+		}
+		ChatClient chatClient = ChatClient.builder(chatModel).defaultTools((Object[]) tools).build();
+		return ChatClientAgent.builder(chatClient).enable(feature).enable(checkpointing()).build();
+	}
 
-		assertThat(result.output()).isEqualTo("The trip is booked");
-		assertThat(prepared).hasValue(1);
-		assertThat(chatModel.getPrompts()).hasSize(2);
-		assertThat(toolResults(result)).containsExactly("\"Trip to Lisbon is confirmed\"");
+	private static AssistantMessage toolCallRequest(AssistantMessage.ToolCall... toolCalls) {
+		return AssistantMessage.builder().content("").toolCalls(List.of(toolCalls)).build();
+	}
+
+	private static AssistantMessage.ToolCall toolCall(String id, String name, String cities) {
+		return new AssistantMessage.ToolCall(id, "function", name, "{\"cities\":\"" + cities + "\"}");
 	}
 
 	/**
